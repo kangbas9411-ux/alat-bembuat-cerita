@@ -1,0 +1,8 @@
+{
+  "name": "Remix KisahLayar",
+  "description": "Studio pembuat video sejarah otomatis dengan Google Sign-In, Gemini AI, narasi TTS, teks otomatis, dan perakit MP4.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

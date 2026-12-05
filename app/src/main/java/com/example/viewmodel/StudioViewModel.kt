@@ -1,0 +1,1880 @@
+package com.example.viewmodel
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.api.script.HistoricalScriptGenerator
+import com.example.api.tts.ModularNarrationTtsAdapter
+import com.example.api.tts.NarrationTtsAdapter
+import com.example.api.tts.ProceduralMusicSynthesizer
+import com.example.api.video.SmartCollageProcessor
+import com.example.api.video.VideoVisualGeneratorAdapter
+import com.example.data.SettingsDataStore
+import com.example.data.VideoFileStorage
+import com.example.data.VideoProjectRepository
+import com.example.model.ApiKeyCreditEntry
+import com.example.model.BatchOutputMode
+import com.example.model.CaptionBoxStyleOption
+import com.example.model.CaptionFontOption
+import com.example.model.CaptionPositionOption
+import com.example.model.CaptionTextShape
+import com.example.model.CustomVoiceEntry
+import com.example.model.GeneratedScriptResult
+import com.example.model.HistoricalScene
+import com.example.model.ImportedSceneMedia
+import com.example.model.IntegratedPlatform
+import com.example.model.LocalApiConfig
+import com.example.model.NarrationMusicMood
+import com.example.model.NarrationVoiceOption
+import com.example.model.PromptAssistState
+import com.example.model.RenderProgress
+import com.example.model.SubtitleCue
+import com.example.model.TtsProviderOption
+import com.example.model.UserPreferences
+import com.example.model.VidoGridModelOption
+import com.example.model.VideoAspectRatio
+import com.example.model.VideoProject
+import com.example.model.VideoProviderOption
+import com.example.model.VideoTemplate
+import com.example.model.parseUnifiedApiKeysInput
+import com.example.render.AnimatedGifExporter
+import com.example.render.Mp4RenderSpec
+import com.example.render.Mp4VideoAssembler
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.roundToInt
+
+private const val TAG = "StudioViewModel"
+
+enum class StudioTab(val label: String) {
+    VIDEO("Video"),
+    GALLERY("Galeri"),
+    SETTINGS("Pengaturan"),
+}
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+class StudioViewModel(
+    private val currentUserId: String,
+    private val repository: VideoProjectRepository,
+    private val settingsDataStore: SettingsDataStore,
+    private val fileStorage: VideoFileStorage,
+    private val scriptGenerator: HistoricalScriptGenerator,
+    private val ttsAdapter: NarrationTtsAdapter,
+    private val videoVisualAdapter: VideoVisualGeneratorAdapter,
+    private val mp4Assembler: Mp4VideoAssembler,
+    private val smartCollageProcessor: SmartCollageProcessor = SmartCollageProcessor(),
+) : ViewModel() {
+
+    val videosState: StateFlow<UiState<List<VideoProject>>> = repository.observeVideos(currentUserId)
+        .map<List<VideoProject>, UiState<List<VideoProject>>> { projects ->
+            if (_activeProject.value == null && projects.isNotEmpty()) {
+                _activeProject.value = projects.first()
+            } else if (_activeProject.value != null) {
+                val activeId = _activeProject.value!!.id
+                val refreshed = projects.firstOrNull { it.id == activeId }
+                if (refreshed != null) {
+                    _activeProject.value = refreshed
+                }
+            }
+            UiState.Success(projects)
+        }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            val rootError = firestoreError ?: error
+            Log.w(TAG, "Error observing videos", rootError)
+            emit(UiState.Error(rootError.message ?: "Gagal memuat galeri video."))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = UiState.Loading,
+        )
+
+    val localConfig: StateFlow<LocalApiConfig> = settingsDataStore.configFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = LocalApiConfig(),
+        )
+
+    private val _selectedTab = MutableStateFlow(StudioTab.VIDEO)
+    val selectedTab: StateFlow<StudioTab> = _selectedTab.asStateFlow()
+
+    private val _promptInput = MutableStateFlow("Malin Kundang")
+    val promptInput: StateFlow<String> = _promptInput.asStateFlow()
+
+    private val _selectedTemplate = MutableStateFlow(VideoTemplate.SINEMATIK)
+    val selectedTemplate: StateFlow<VideoTemplate> = _selectedTemplate.asStateFlow()
+
+    private val _selectedVoice = MutableStateFlow<NarrationVoiceOption?>(null)
+    val selectedVoice: StateFlow<NarrationVoiceOption> = combine(localConfig, _selectedVoice) { cfg, override ->
+        override ?: cfg.narrationVoice
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = NarrationVoiceOption.NARATOR_WIBAWA,
+    )
+
+    private val _selectedBatchMode = MutableStateFlow<BatchOutputMode?>(null)
+    val selectedBatchMode: StateFlow<BatchOutputMode> = combine(localConfig, _selectedBatchMode) { cfg, override ->
+        val raw = override ?: cfg.batchOutputMode
+        if (raw == BatchOutputMode.BOTH) BatchOutputMode.COMBINED_ONE else raw
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = BatchOutputMode.COMBINED_ONE,
+    )
+
+    private val _targetVideoCount = MutableStateFlow<Int?>(null)
+    val targetVideoCount: StateFlow<Int> = combine(localConfig, _targetVideoCount) { cfg, override ->
+        (override ?: cfg.targetVideoCount).coerceIn(1, 25)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = 5,
+    )
+
+    private val _captionDragOverride = MutableStateFlow<Pair<Float, Float>?>(null)
+    val captionDragPosition: StateFlow<Pair<Float, Float>> = combine(localConfig, _captionDragOverride) { cfg, override ->
+        val raw = override ?: (cfg.captionPosX to cfg.captionPosY)
+        raw.first.coerceIn(0.08f, 0.92f) to raw.second.coerceIn(0.08f, 0.92f)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = 0.5f to 0.84f,
+    )
+
+    private val _captionSizeOverride = MutableStateFlow<Int?>(null)
+    val captionSizeSp: StateFlow<Int> = combine(localConfig, _captionSizeOverride) { cfg, override ->
+        (override ?: cfg.captionSizeSp).coerceIn(8, 32)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = 18,
+    )
+
+    val selectedCustomVoice: StateFlow<CustomVoiceEntry?> = localConfig
+        .map { it.selectedCustomVoice }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = null,
+        )
+
+    private val _selectedAspectRatioOverride = MutableStateFlow<VideoAspectRatio?>(null)
+    val selectedAspectRatio: StateFlow<VideoAspectRatio> = combine(localConfig, _selectedAspectRatioOverride) { cfg, override ->
+        override ?: cfg.videoAspectRatio
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = VideoAspectRatio.LANDSCAPE_16_9,
+    )
+
+    private val _animateImagesAsGifOverride = MutableStateFlow<Boolean?>(null)
+    val animateImagesAsGif: StateFlow<Boolean> = combine(localConfig, _animateImagesAsGifOverride) { cfg, override ->
+        override ?: cfg.animateUploadedImagesAsGif
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = true,
+    )
+
+    private val _selectedMusicMoodOverride = MutableStateFlow<NarrationMusicMood?>(null)
+    val selectedMusicMood: StateFlow<NarrationMusicMood> = combine(localConfig, _selectedMusicMoodOverride) { cfg, override ->
+        override ?: cfg.narrationMusic
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = NarrationMusicMood.AUTO_CERITA,
+    )
+
+    private val _musicVolumeOverride = MutableStateFlow<Float?>(null)
+    val musicVolume: StateFlow<Float> = combine(localConfig, _musicVolumeOverride) { cfg, override ->
+        (override ?: cfg.musicVolume).coerceIn(0.05f, 0.70f)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = 0.26f,
+    )
+
+    private val _promptAssistState = MutableStateFlow<PromptAssistState>(PromptAssistState.Idle)
+    val promptAssistState: StateFlow<PromptAssistState> = _promptAssistState.asStateFlow()
+
+    private val _importedMedia = MutableStateFlow<List<ImportedSceneMedia>>(emptyList())
+    val importedMedia: StateFlow<List<ImportedSceneMedia>> = _importedMedia.asStateFlow()
+
+    private val _activeProject = MutableStateFlow<VideoProject?>(null)
+    val activeProject: StateFlow<VideoProject?> = _activeProject.asStateFlow()
+
+    private val _lastGeneratedBatch = MutableStateFlow<List<VideoProject>>(emptyList())
+    val lastGeneratedBatch: StateFlow<List<VideoProject>> = _lastGeneratedBatch.asStateFlow()
+
+    private val _renderProgress = MutableStateFlow<RenderProgress>(RenderProgress.Idle)
+    val renderProgress: StateFlow<RenderProgress> = _renderProgress.asStateFlow()
+
+    private val _statusBanner = MutableStateFlow<String?>(null)
+    val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
+
+    private val _isRefreshingCredits = MutableStateFlow(false)
+    val isRefreshingCredits: StateFlow<Boolean> = _isRefreshingCredits.asStateFlow()
+
+    private val _isProcessingMedia = MutableStateFlow(false)
+    val isProcessingMedia: StateFlow<Boolean> = _isProcessingMedia.asStateFlow()
+
+    private var activeGenerationJob: Job? = null
+    private var assistJob: Job? = null
+    private var matchJob: Job? = null
+
+    fun selectTab(tab: StudioTab) {
+        _selectedTab.value = tab
+    }
+
+    fun updatePromptInput(value: String) {
+        _promptInput.value = value
+        val ready = _promptAssistState.value as? PromptAssistState.Ready
+        if (ready != null && value.trim() != ready.draft.enhancedPrompt.trim()) {
+            _promptAssistState.value = PromptAssistState.Idle
+        }
+    }
+
+    fun updateTargetVideoCount(count: Int) {
+        val safe = count.coerceIn(1, 25)
+        _targetVideoCount.value = safe
+        val ready = _promptAssistState.value as? PromptAssistState.Ready
+        if (ready != null && ready.draft.scenes.size != safe) {
+            _promptAssistState.value = PromptAssistState.Idle
+        }
+        viewModelScope.launch {
+            settingsDataStore.updateConfig(localConfig.value.copy(targetVideoCount = safe))
+        }
+    }
+
+    fun selectTemplate(template: VideoTemplate) {
+        _selectedTemplate.value = template
+    }
+
+    fun selectAspectRatio(ratio: VideoAspectRatio) {
+        _selectedAspectRatioOverride.value = ratio
+        viewModelScope.launch {
+            settingsDataStore.updateConfig(localConfig.value.copy(videoAspectRatio = ratio))
+        }
+    }
+
+    fun toggleAnimateUploadedImagesAsGif(enabled: Boolean) {
+        _animateImagesAsGifOverride.value = enabled
+        viewModelScope.launch {
+            settingsDataStore.updateConfig(localConfig.value.copy(animateUploadedImagesAsGif = enabled))
+        }
+    }
+
+    fun selectMusicMood(mood: NarrationMusicMood) {
+        _selectedMusicMoodOverride.value = mood
+        viewModelScope.launch {
+            settingsDataStore.updateConfig(localConfig.value.copy(narrationMusic = mood))
+        }
+    }
+
+    fun updateMusicVolume(volume: Float) {
+        val clamped = volume.coerceIn(0.05f, 0.70f)
+        _musicVolumeOverride.value = clamped
+        viewModelScope.launch {
+            settingsDataStore.updateConfig(localConfig.value.copy(musicVolume = clamped))
+        }
+    }
+
+    fun previewMusicMood(mood: NarrationMusicMood) {
+        selectMusicMood(mood)
+        if (mood == NarrationMusicMood.NONE) {
+            ttsAdapter.stopPreview()
+            _statusBanner.value = "Musik latar dinonaktifkan (hanya suara narasi)."
+        } else {
+            ttsAdapter.previewMusicMood(mood, musicVolume.value)
+        }
+    }
+
+    fun selectVoice(voice: NarrationVoiceOption) {
+        _selectedVoice.value = voice
+        viewModelScope.launch {
+            settingsDataStore.updateConfig(
+                localConfig.value.copy(
+                    narrationVoice = voice,
+                    selectedCustomVoiceId = null,
+                )
+            )
+        }
+    }
+
+    fun selectCustomVoice(entry: CustomVoiceEntry) {
+        viewModelScope.launch {
+            settingsDataStore.updateConfig(
+                localConfig.value.copy(selectedCustomVoiceId = entry.id)
+            )
+        }
+    }
+
+    fun previewCustomVoice(entry: CustomVoiceEntry) {
+        selectCustomVoice(entry)
+        ttsAdapter.previewCustomVoice(entry)
+    }
+
+    fun removeCustomVoice(voiceId: String) {
+        viewModelScope.launch {
+            val currentCfg = localConfig.value
+            val target = currentCfg.customVoices.firstOrNull { it.id == voiceId }
+            if (target != null) {
+                fileStorage.deleteCustomVoiceFile(target.audioFilePath)
+            }
+            val remaining = currentCfg.customVoices.filterNot { it.id == voiceId }
+            val nextSelectedId = if (currentCfg.selectedCustomVoiceId == voiceId) null else currentCfg.selectedCustomVoiceId
+            settingsDataStore.updateConfig(
+                currentCfg.copy(
+                    customVoices = remaining,
+                    selectedCustomVoiceId = nextSelectedId,
+                )
+            )
+            if (target != null) {
+                _statusBanner.value = "Suara kiriman \"${target.label}\" dihapus."
+            }
+        }
+    }
+
+    fun importCustomVoiceUris(uris: List<Uri>, fromShareIntent: Boolean = false) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val staged = fileStorage.stageCustomVoiceUris(uris)
+            if (staged.isEmpty()) {
+                _statusBanner.value = "Gagal membaca file audio yang dikirim."
+                return@launch
+            }
+            val importedVoices = withContext(Dispatchers.IO) {
+                val created = mutableListOf<CustomVoiceEntry>()
+                staged.forEach { item ->
+                    val conv = runCatching {
+                        val durMs = ModularNarrationTtsAdapter.convertAudioFileToNormalizedWav(
+                            sourceFile = item.rawTempFile,
+                            outputWavFile = item.normalizedWavFile,
+                        )
+                        val profile = ModularNarrationTtsAdapter.analyzeVoiceAudioProfile(item.normalizedWavFile)
+                        CustomVoiceEntry(
+                            id = item.id,
+                            label = item.label,
+                            audioFilePath = item.normalizedWavFile.absolutePath,
+                            durationMs = durMs,
+                            medianF0Hz = profile.medianF0Hz,
+                            preferMale = profile.preferMale,
+                            speechPaceFactor = profile.speechPaceFactor,
+                            warmthScore = profile.warmthScore,
+                        )
+                    }.getOrNull()
+                    runCatching { item.rawTempFile.delete() }
+                    if (conv != null) {
+                        created.add(conv)
+                    } else {
+                        runCatching { item.normalizedWavFile.delete() }
+                    }
+                }
+                created
+            }
+            if (importedVoices.isEmpty()) {
+                _statusBanner.value = "Format audio tidak didukung atau file rusak."
+                return@launch
+            }
+            val currentCfg = localConfig.value
+            val updatedList = (currentCfg.customVoices + importedVoices).takeLast(20)
+            val chosenId = importedVoices.first().id
+            settingsDataStore.updateConfig(
+                currentCfg.copy(
+                    customVoices = updatedList,
+                    selectedCustomVoiceId = chosenId,
+                )
+            )
+            if (fromShareIntent) {
+                _selectedTab.value = StudioTab.VIDEO
+            }
+            _statusBanner.value = if (importedVoices.size == 1) {
+                val first = importedVoices.first()
+                val genderTag = if (first.preferMale) "Laki-laki" else "Perempuan"
+                "1 suara kiriman (${first.medianF0Hz.roundToInt()} Hz • $genderTag) siap membacakan narasi!"
+            } else {
+                "${importedVoices.size} suara kiriman dianalisis & dipilih untuk membacakan narasi!"
+            }
+        }
+    }
+
+    fun selectBatchMode(mode: BatchOutputMode) {
+        val safeMode = if (mode == BatchOutputMode.BOTH) BatchOutputMode.COMBINED_ONE else mode
+        _selectedBatchMode.value = safeMode
+        viewModelScope.launch {
+            settingsDataStore.updateConfig(localConfig.value.copy(batchOutputMode = safeMode))
+        }
+    }
+
+    fun updateStudioCaptionFont(font: CaptionFontOption) {
+        viewModelScope.launch {
+            settingsDataStore.updateConfig(localConfig.value.copy(captionFont = font))
+        }
+    }
+
+    fun updateStudioCaptionTextShape(shape: CaptionTextShape) {
+        viewModelScope.launch {
+            settingsDataStore.updateConfig(localConfig.value.copy(captionTextShape = shape))
+        }
+    }
+
+    fun updateStudioCaptionColor(colorHex: String) {
+        viewModelScope.launch {
+            settingsDataStore.updateConfig(localConfig.value.copy(captionColorHex = colorHex))
+        }
+    }
+
+    fun updateCaptionSizePreview(sizeSp: Int) {
+        _captionSizeOverride.value = sizeSp.coerceIn(8, 32)
+    }
+
+    fun updateStudioCaptionSize(sizeSp: Int) {
+        val safe = sizeSp.coerceIn(8, 32)
+        _captionSizeOverride.value = safe
+        viewModelScope.launch {
+            settingsDataStore.updateConfig(localConfig.value.copy(captionSizeSp = safe))
+        }
+    }
+
+    fun updateStudioCaptionBoxStyle(boxStyle: CaptionBoxStyleOption) {
+        viewModelScope.launch {
+            settingsDataStore.updateConfig(localConfig.value.copy(captionBoxStyle = boxStyle))
+        }
+    }
+
+    fun updateCaptionDragPositionPreview(posX: Float, posY: Float) {
+        _captionDragOverride.value = posX.coerceIn(0.08f, 0.92f) to posY.coerceIn(0.08f, 0.92f)
+    }
+
+    fun commitCaptionDragPosition(posX: Float, posY: Float) {
+        val clampedX = posX.coerceIn(0.08f, 0.92f)
+        val clampedY = posY.coerceIn(0.08f, 0.92f)
+        _captionDragOverride.value = clampedX to clampedY
+        val mappedPosition = when {
+            clampedY < 0.34f -> CaptionPositionOption.TOP
+            clampedY > 0.66f -> CaptionPositionOption.BOTTOM
+            else -> CaptionPositionOption.CENTER
+        }
+        viewModelScope.launch {
+            settingsDataStore.updateConfig(
+                localConfig.value.copy(
+                    captionPosX = clampedX,
+                    captionPosY = clampedY,
+                    captionPosition = mappedPosition,
+                )
+            )
+        }
+    }
+
+    fun resetCaptionDragPosition() {
+        commitCaptionDragPosition(0.5f, 0.84f)
+    }
+
+    fun selectActiveProject(project: VideoProject) {
+        _activeProject.value = project
+    }
+
+    fun previewVoice(voice: NarrationVoiceOption) {
+        selectVoice(voice)
+        ttsAdapter.previewVoiceSample(voice)
+    }
+
+    fun assistPromptWithGemini() {
+        if (assistJob?.isActive == true || activeGenerationJob?.isActive == true) return
+        val currentRaw = _promptInput.value
+        val template = _selectedTemplate.value
+        val economy = localConfig.value.economyMode
+        val requestedCount = targetVideoCount.value.coerceIn(1, 25)
+        val currentMedia = _importedMedia.value
+
+        assistJob = viewModelScope.launch {
+            _promptAssistState.value = PromptAssistState.Loading
+            val thumbs = mutableListOf<Pair<Int, Bitmap>>()
+            try {
+                if (currentMedia.isNotEmpty()) {
+                    withContext(Dispatchers.IO) {
+                        currentMedia.take(12).forEachIndexed { idx, media ->
+                            smartCollageProcessor.loadMediaThumbnail(media, maxDim = 256)?.let { bmp ->
+                                thumbs.add(idx to bmp)
+                            }
+                        }
+                    }
+                }
+                val draft = scriptGenerator.assistPromptAndDraft(
+                    rawPrompt = currentRaw,
+                    template = template,
+                    economyMode = economy,
+                    sceneCount = requestedCount,
+                    mediaThumbnails = thumbs,
+                )
+                if (draft.enhancedPrompt.isNotBlank()) {
+                    _promptInput.value = draft.enhancedPrompt
+                }
+                _promptAssistState.value = PromptAssistState.Ready(draft)
+
+                if (_importedMedia.value.isNotEmpty() && draft.scenes.isNotEmpty()) {
+                    val matchOutcome = runCatching {
+                        smartCollageProcessor.matchMediaToStoryScenes(
+                            scenes = draft.scenes,
+                            media = _importedMedia.value,
+                            economyMode = economy,
+                        )
+                    }.getOrNull()
+                    if (matchOutcome != null) {
+                        _importedMedia.value = matchOutcome.updatedMediaLibrary
+                        _statusBanner.value = matchOutcome.summaryNote
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Gemini prompt assist failed", e)
+                _promptAssistState.value = PromptAssistState.Error(
+                    e.localizedMessage ?: "Gagal menghubungi Gemini untuk membuat naskah otomatis."
+                )
+            } finally {
+                thumbs.forEach { (_, bmp) -> if (!bmp.isRecycled) bmp.recycle() }
+            }
+        }
+    }
+
+    fun updateDraftNarration(newText: String) {
+        val current = (_promptAssistState.value as? PromptAssistState.Ready)?.draft ?: return
+        val totalMs = current.scenes.sumOf { it.durationMs }.coerceAtLeast(10_000L)
+        val updatedCues = splitNarrationIntoCues(newText, totalMs)
+        _promptAssistState.value = PromptAssistState.Ready(
+            current.copy(
+                fullNarration = newText,
+                subtitles = updatedCues,
+            )
+        )
+    }
+
+    fun dismissPromptAssist() {
+        _promptAssistState.value = PromptAssistState.Idle
+    }
+
+    fun toggleAutoSplitCollage(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsDataStore.updateConfig(localConfig.value.copy(autoSplitCollage = enabled))
+        }
+    }
+
+    fun importMediaUris(uris: List<Uri>, fromWhatsAppShare: Boolean = false) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _isProcessingMedia.value = true
+            try {
+                val newlyImported = fileStorage.importMediaUris(uris)
+                if (newlyImported.isEmpty()) {
+                    _statusBanner.value = "Tidak dapat membaca media yang dipilih."
+                    return@launch
+                }
+
+                val autoSplit = localConfig.value.autoSplitCollage
+                val economy = localConfig.value.economyMode
+                val expandedItems = mutableListOf<ImportedSceneMedia>()
+                var collageCount = 0
+
+                if (autoSplit) {
+                    val outDir = fileStorage.getImportedMediaDir()
+                    for (item in newlyImported) {
+                        if (item.isVideo) {
+                            expandedItems.add(item)
+                        } else {
+                            val splitOutcome = smartCollageProcessor.splitCollageIfNeeded(
+                                rawMedia = item,
+                                outputDir = outDir,
+                                economyMode = economy,
+                            )
+                            if (splitOutcome.wasCollage && splitOutcome.detectedPanelCount >= 2) {
+                                collageCount++
+                                if (splitOutcome.mediaItems.none { it.localPath == item.localPath }) {
+                                    runCatching { File(item.localPath).delete() }
+                                }
+                            }
+                            expandedItems.addAll(splitOutcome.mediaItems)
+                        }
+                    }
+                } else {
+                    expandedItems.addAll(newlyImported)
+                }
+
+                var merged = (_importedMedia.value + expandedItems).take(25)
+                val readyDraft = (_promptAssistState.value as? PromptAssistState.Ready)?.draft
+                var matchedSummary: String? = null
+                if (readyDraft != null && readyDraft.scenes.isNotEmpty() && merged.size >= 2) {
+                    val matchOutcome = runCatching {
+                        smartCollageProcessor.matchMediaToStoryScenes(
+                            scenes = readyDraft.scenes,
+                            media = merged,
+                            economyMode = economy,
+                        )
+                    }.getOrNull()
+                    if (matchOutcome != null) {
+                        merged = matchOutcome.updatedMediaLibrary
+                        matchedSummary = matchOutcome.summaryNote
+                    }
+                }
+
+                _importedMedia.value = merged
+                _selectedTab.value = StudioTab.VIDEO
+                _statusBanner.value = when {
+                    collageCount > 0 && matchedSummary != null ->
+                        "$collageCount foto kolase dipotong menjadi ${expandedItems.size} panel & langsung dicocokkan ke alur cerita!"
+                    collageCount > 0 ->
+                        "$collageCount foto kolase otomatis dipotong menjadi ${expandedItems.size} panel adegan (${merged.size}/25)."
+                    matchedSummary != null ->
+                        "${expandedItems.size} media siap & diselaraskan dengan alur cerita (${merged.size}/25)."
+                    fromWhatsAppShare ->
+                        "${expandedItems.size} media kiriman siap dipakai untuk adegan video."
+                    else ->
+                        "${expandedItems.size} media galeri ditambahkan (${merged.size}/25 adegan)."
+                }
+            } finally {
+                _isProcessingMedia.value = false
+            }
+        }
+    }
+
+    fun matchImportedMediaToStory() {
+        if (activeGenerationJob?.isActive == true || _isProcessingMedia.value || matchJob?.isActive == true) return
+        val currentMedia = _importedMedia.value
+        if (currentMedia.isEmpty()) {
+            _statusBanner.value = "Impor foto atau kolase terlebih dahulu untuk dicocokkan ke alur cerita."
+            return
+        }
+
+        val readyDraft = (_promptAssistState.value as? PromptAssistState.Ready)?.draft
+        val rawPrompt = _promptInput.value.trim()
+        val template = _selectedTemplate.value
+        val economy = localConfig.value.economyMode
+        val count = targetVideoCount.value.coerceIn(1, 25)
+
+        matchJob = viewModelScope.launch {
+            _isProcessingMedia.value = true
+            val thumbs = mutableListOf<Pair<Int, Bitmap>>()
+            try {
+                val scenes = if (readyDraft != null && readyDraft.scenes.isNotEmpty()) {
+                    readyDraft.scenes
+                } else {
+                    withContext(Dispatchers.IO) {
+                        currentMedia.take(12).forEachIndexed { idx, media ->
+                            smartCollageProcessor.loadMediaThumbnail(media, maxDim = 256)?.let { bmp ->
+                                thumbs.add(idx to bmp)
+                            }
+                        }
+                    }
+                    val draft = scriptGenerator.assistPromptAndDraft(
+                        rawPrompt = rawPrompt,
+                        template = template,
+                        economyMode = economy,
+                        sceneCount = count,
+                        mediaThumbnails = thumbs,
+                    )
+                    if (draft.enhancedPrompt.isNotBlank() && rawPrompt.isBlank()) {
+                        _promptInput.value = draft.enhancedPrompt
+                    }
+                    _promptAssistState.value = PromptAssistState.Ready(draft)
+                    draft.scenes
+                }
+
+                val matchOutcome = smartCollageProcessor.matchMediaToStoryScenes(
+                    scenes = scenes,
+                    media = _importedMedia.value,
+                    economyMode = economy,
+                )
+                _importedMedia.value = matchOutcome.updatedMediaLibrary
+                _statusBanner.value = matchOutcome.summaryNote
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Story media matching failed", e)
+                _statusBanner.value = "Gagal mencocokkan gambar ke alur cerita: ${e.localizedMessage ?: "coba lagi"}"
+            } finally {
+                thumbs.forEach { (_, bmp) -> if (!bmp.isRecycled) bmp.recycle() }
+                _isProcessingMedia.value = false
+            }
+        }
+    }
+
+    fun removeImportedMedia(id: String) {
+        val removed = _importedMedia.value.firstOrNull { it.id == id }
+        _importedMedia.value = _importedMedia.value.filterNot { it.id == id }
+        if (removed != null && _importedMedia.value.none { it.localPath == removed.localPath }) {
+            runCatching { File(removed.localPath).delete() }
+        }
+    }
+
+    fun clearImportedMedia() {
+        val old = _importedMedia.value
+        _importedMedia.value = emptyList()
+        old.forEach { item -> runCatching { File(item.localPath).delete() } }
+    }
+
+    fun buildGeminiImagePromptText(): String {
+        val draft = (_promptAssistState.value as? PromptAssistState.Ready)?.draft
+        val topic = _promptInput.value.trim().ifBlank { "Kisah Sejarah Nusantara" }
+        val templateName = _selectedTemplate.value.title
+        val ratioText = selectedAspectRatio.value.apiValue
+        val count = targetVideoCount.value.coerceIn(1, 25)
+        return if (draft != null && draft.scenes.isNotEmpty()) {
+            buildString {
+                appendLine("Buatkan ${draft.scenes.size} gambar kartun 3D berwarna cerah natural bergaya $templateName (rasio $ratioText, tanpa teks/tulisan) untuk kisah bersambung \"${draft.title}\":")
+                draft.scenes.forEach { sc ->
+                    appendLine("${sc.index + 1}. ${sc.visualPrompt}")
+                }
+            }.trim()
+        } else {
+            "Buatkan $count gambar bersambung kartun 3D berwarna cerah natural bergaya $templateName, rasio $ratioText, tanpa teks/tulisan: $topic"
+        }
+    }
+
+    fun dismissBanner() {
+        _statusBanner.value = null
+    }
+
+    fun openProjectInPreview(project: VideoProject) {
+        _activeProject.value = project
+        _selectedTemplate.value = VideoTemplate.fromId(project.templateId)
+        _promptInput.value = project.prompt
+        _selectedTab.value = StudioTab.VIDEO
+    }
+
+    fun resolvePlayableFile(project: VideoProject?): File? {
+        if (project == null) return null
+        return fileStorage.resolveVideoFile(project.localFileName)
+    }
+
+    fun resolveGifFile(project: VideoProject?): File? {
+        if (project == null) return null
+        return fileStorage.resolveGifForMp4(project.localFileName)
+    }
+
+    fun downloadProjectGif(project: VideoProject) {
+        viewModelScope.launch {
+            val res = fileStorage.exportGifToDeviceGallery(project.localFileName, project.title)
+            _statusBanner.value = res.fold(
+                onSuccess = { msg -> "Berhasil diunduh: $msg" },
+                onFailure = { err -> "Gagal mengunduh GIF: ${err.message}" },
+            )
+        }
+    }
+
+    fun buildGifShareIntent(project: VideoProject): Intent? =
+        fileStorage.buildGifShareIntent(project.localFileName, project.title)
+
+    fun generateHistoricalVideo() {
+        val rawPrompt = _promptInput.value.trim()
+        if (rawPrompt.isBlank()) {
+            _statusBanner.value = "Masukkan tema atau prompt sejarah terlebih dahulu (contoh: Malin Kundang)."
+            return
+        }
+
+        if (activeGenerationJob?.isActive == true) {
+            return
+        }
+
+        val template = _selectedTemplate.value
+        val activeVoice = selectedVoice.value
+        val batchMode = selectedBatchMode.value
+        val requestedCount = targetVideoCount.value.coerceIn(1, 25)
+        val activeRatio = selectedAspectRatio.value
+        val activeAnimateGif = animateImagesAsGif.value
+        val activeMusicMood = selectedMusicMood.value
+        val activeMusicVolume = musicVolume.value
+        val config = localConfig.value.copy(
+            narrationVoice = activeVoice,
+            batchOutputMode = batchMode,
+            targetVideoCount = requestedCount,
+            videoAspectRatio = activeRatio,
+            animateUploadedImagesAsGif = activeAnimateGif,
+            narrationMusic = activeMusicMood,
+            musicVolume = activeMusicVolume,
+        )
+        val activeVoiceLabel = config.selectedCustomVoice?.label ?: activeVoice.label
+        val readyDraft = (_promptAssistState.value as? PromptAssistState.Ready)?.draft
+        val jobId = "job_${System.currentTimeMillis()}"
+
+        activeGenerationJob = viewModelScope.launch {
+            ttsAdapter.stopPreview()
+            val fallbackNotices = mutableListOf<String>()
+            val workDir = fileStorage.getWorkDir(jobId)
+            val epWavFiles = mutableListOf<File>()
+            val combinedWavFile = File(fileStorage.getAudioCacheDir(), "${jobId}_full.wav")
+            try {
+                // Stage 1: Gemini Script & N Prompt Bersambung
+                val script: GeneratedScriptResult = if (
+                    readyDraft != null &&
+                    readyDraft.scenes.size == requestedCount &&
+                    (readyDraft.enhancedPrompt.trim() == rawPrompt || rawPrompt.contains(readyDraft.title, ignoreCase = true))
+                ) {
+                    _renderProgress.value = RenderProgress.Running(
+                        stageTitle = "1/4 Memakai $requestedCount Prompt Gemini Siap Pakai",
+                        stageDetail = "Menyiapkan ${readyDraft.scenes.size} episode animasi bersambung (${readyDraft.title})...",
+                        progress = 0.12f,
+                    )
+                    readyDraft
+                } else {
+                    _renderProgress.value = RenderProgress.Running(
+                        stageTitle = "1/4 Membuat $requestedCount Prompt & Naskah Bersambung",
+                        stageDetail = if (config.economyMode) {
+                            "Gemini Flash-Lite menyusun $requestedCount adegan cerita bersambung..."
+                        } else {
+                            "Menghubungi Gemini AI untuk merangkai $requestedCount episode bersambung..."
+                        },
+                        progress = 0.10f,
+                    )
+                    scriptGenerator.generateScript(
+                        prompt = rawPrompt,
+                        template = template,
+                        economyMode = config.economyMode,
+                        sceneCount = requestedCount,
+                    )
+                }
+
+                val scenes = script.scenes.take(requestedCount)
+                val totalParts = scenes.size.coerceAtLeast(1)
+
+                // Stage 2: TTS / Custom Voice Narration per Episode
+                val epDurations = mutableListOf<Long>()
+                val epCuesList = mutableListOf<List<SubtitleCue>>()
+                val audioNotices = linkedSetOf<String>()
+                var activeConfig = config
+
+                scenes.forEachIndexed { idx, scene ->
+                    val ttsFraction = 0.16f + (idx.toFloat() / totalParts.toFloat()) * 0.22f
+                    _renderProgress.value = RenderProgress.Running(
+                        stageTitle = "2/4 Menyiapkan Suara Bagian ${idx + 1}/$totalParts",
+                        stageDetail = "Suara $activeVoiceLabel membacakan: ${scene.title}...",
+                        progress = ttsFraction,
+                    )
+                    val epWav = File(fileStorage.getAudioCacheDir(), "${jobId}_ep${idx + 1}.wav")
+                    val epTargetMs = scene.durationMs.coerceIn(4500L, 15_000L)
+                    val ttsResult = ttsAdapter.synthesizeNarration(
+                        text = scene.narrationText,
+                        targetDurationMs = epTargetMs,
+                        config = activeConfig,
+                        outputWavFile = epWav,
+                        sceneIndex = idx,
+                    )
+                    val newlyClonedId = ttsResult.newlyClonedElevenLabsVoiceId
+                    val currentSelectedCustom = activeConfig.selectedCustomVoice
+                    if (!newlyClonedId.isNullOrBlank() && currentSelectedCustom != null &&
+                        currentSelectedCustom.elevenLabsClonedVoiceId != newlyClonedId
+                    ) {
+                        val updatedVoices = localConfig.value.customVoices.map { entry ->
+                            if (entry.id == currentSelectedCustom.id) {
+                                entry.copy(elevenLabsClonedVoiceId = newlyClonedId)
+                            } else {
+                                entry
+                            }
+                        }
+                        settingsDataStore.updateConfig(localConfig.value.copy(customVoices = updatedVoices))
+                        activeConfig = activeConfig.copy(customVoices = updatedVoices)
+                    }
+                    ttsResult.notice?.let { audioNotices.add(it) }
+                    val actualDur = ttsResult.durationMs.coerceIn(4500L, 18_000L)
+                    epWavFiles.add(ttsResult.wavFile)
+                    epDurations.add(actualDur)
+                    epCuesList.add(splitNarrationIntoCues(scene.narrationText, actualDur))
+                }
+                fallbackNotices.addAll(audioNotices)
+
+                // Stage 3: Visual Scenes (Smart Collage Matching / Kartun 3D Natural / API)
+                val customMedia = _importedMedia.value
+                val matchOutcome = if (customMedia.isNotEmpty()) {
+                    _renderProgress.value = RenderProgress.Running(
+                        stageTitle = "3/4 Menyesuaikan Gambar ke Alur Cerita",
+                        stageDetail = "Mencocokkan ${customMedia.size} gambar/panel ke $totalParts adegan...",
+                        progress = 0.42f,
+                    )
+                    smartCollageProcessor.matchMediaToStoryScenes(
+                        scenes = scenes,
+                        media = customMedia,
+                        economyMode = activeConfig.economyMode,
+                    ).also { matched ->
+                        _importedMedia.value = matched.updatedMediaLibrary
+                    }
+                } else {
+                    null
+                }
+                _renderProgress.value = RenderProgress.Running(
+                    stageTitle = "3/4 Menyiapkan Visual $totalParts Adegan Bersambung",
+                    stageDetail = "Membuat $totalParts latar warna natural bergaya ${template.title}...",
+                    progress = 0.44f,
+                )
+                val visualResult = videoVisualAdapter.prepareVisualAssets(
+                    scenes = scenes,
+                    template = template,
+                    config = activeConfig,
+                    workDir = workDir,
+                    importedMedia = customMedia,
+                    matchedMediaPerScene = matchOutcome?.orderedMediaPerScene,
+                )
+                visualResult.updatedCreditKeys?.let { updatedKeys ->
+                    settingsDataStore.updateConfig(localConfig.value.copy(creditKeys = updatedKeys))
+                }
+                visualResult.notice?.let { fallbackNotices.add(it) }
+
+                val fontOpt = config.captionFont
+                val posOpt = config.captionPosition
+                val boxOpt = config.captionBoxStyle
+                val sizeSp = captionSizeSp.value.coerceIn(8, 32)
+                val colorHex = config.captionColorHex.ifBlank { "#FFF7E6" }
+                val shapeOpt = config.captionTextShape
+                val (dragX, dragY) = captionDragPosition.value
+
+                val includeSeparate = batchMode == BatchOutputMode.SEPARATE_FIVE || batchMode == BatchOutputMode.BOTH
+                val includeCombined = batchMode == BatchOutputMode.COMBINED_ONE || batchMode == BatchOutputMode.BOTH
+                val totalEncodeJobs = (if (includeSeparate) totalParts else 0) + (if (includeCombined) 1 else 0)
+                var completedEncodeJobs = 0
+
+                val separateProjects = mutableListOf<VideoProject>()
+                var combinedProject: VideoProject? = null
+
+                try {
+                    // Render 5 video episode terpisah bersambung
+                    if (includeSeparate) {
+                        for (idx in 0 until totalParts) {
+                            val scene = scenes[idx]
+                            val asset = visualResult.assets.getOrElse(idx) { visualResult.assets.first() }
+                            val epDur = epDurations[idx]
+                            val epCues = epCuesList[idx]
+                            val epFileName = "kisah_${System.currentTimeMillis()}_p${idx + 1}.mp4"
+                            val epMp4 = File(fileStorage.getVideosDir(), epFileName)
+                            val epTitle = "[${idx + 1}/$totalParts] ${script.title} — ${scene.title}".take(150)
+
+                            val epMoodSegments = ProceduralMusicSynthesizer.resolveSegmentsForScenes(
+                                musicMood = activeConfig.narrationMusic,
+                                sceneDurationsMs = listOf(epDur),
+                                sceneMoods = listOf(scene.sceneMood),
+                            )
+
+                            val epSpec = Mp4RenderSpec(
+                                title = epTitle,
+                                eraLabel = scene.eraTag.ifBlank { script.eraLabel },
+                                template = template,
+                                assets = listOf(asset),
+                                subtitles = epCues,
+                                wavAudioFile = epWavFiles[idx],
+                                totalDurationMs = epDur,
+                                captionFont = fontOpt,
+                                captionPosition = posOpt,
+                                captionSizeSp = sizeSp,
+                                captionColorHex = colorHex,
+                                captionBoxStyle = boxOpt,
+                                captionTextShape = shapeOpt,
+                                captionPosX = dragX,
+                                captionPosY = dragY,
+                                aspectRatio = activeConfig.videoAspectRatio,
+                                animateUploadedImagesAsGif = activeConfig.animateUploadedImagesAsGif,
+                                narrationMusic = activeConfig.narrationMusic,
+                                musicVolume = activeConfig.musicVolume,
+                                moodAudioSegments = epMoodSegments,
+                                outputMp4File = epMp4,
+                            )
+
+                            val jobIndexBase = completedEncodeJobs
+                            mp4Assembler.assembleMp4(epSpec) { encodeFraction ->
+                                val batchFrac = (jobIndexBase + encodeFraction) / totalEncodeJobs.coerceAtLeast(1)
+                                _renderProgress.value = RenderProgress.Running(
+                                    stageTitle = "4/4 Merakit Video ${idx + 1}/$totalParts",
+                                    stageDetail = "${scene.title} • ${activeConfig.videoAspectRatio.id} • ${scene.sceneMood.label}...",
+                                    progress = 0.48f + batchFrac * 0.44f,
+                                )
+                            }
+                            if (activeConfig.animateUploadedImagesAsGif) {
+                                withContext(Dispatchers.Default) {
+                                    runCatching {
+                                        AnimatedGifExporter.exportAnimatedMoodGif(
+                                            assets = listOf(asset),
+                                            aspectRatio = activeConfig.videoAspectRatio,
+                                            outputGifFile = fileStorage.gifFileForMp4(epFileName),
+                                            framesPerScene = 7,
+                                            delayCs = 12,
+                                        )
+                                    }
+                                }
+                            }
+                            completedEncodeJobs++
+
+                            val epProject = VideoProject(
+                                userId = currentUserId,
+                                title = epTitle,
+                                prompt = scene.visualPrompt.take(500).ifBlank { rawPrompt },
+                                eraLabel = scene.eraTag.ifBlank { script.eraLabel },
+                                templateId = template.id,
+                                narrationScript = scene.narrationText,
+                                subtitles = epCues,
+                                captionFont = fontOpt.id,
+                                captionPosition = posOpt.id,
+                                captionSizeSp = sizeSp.toLong(),
+                                captionColorHex = colorHex,
+                                captionBoxStyle = boxOpt.id,
+                                durationMs = epDur,
+                                localFileName = epFileName,
+                                generationSource = script.source,
+                            )
+                            val savedId = repository.createVideoProject(currentUserId, epProject)
+                                .getOrElse { err ->
+                                    throw IllegalStateException("Episode ${idx + 1} selesai dibuat, tetapi gagal disimpan: ${err.message}")
+                                }
+                            separateProjects.add(epProject.copy(id = savedId))
+                        }
+                    }
+
+                    // Render 1 video gabungan utuh (N adegan menjadi 1 cerita penuh)
+                    if (includeCombined) {
+                        combineWavsTo44100Mono(
+                            wavFiles = epWavFiles,
+                            durationsMs = epDurations,
+                            outputWavFile = combinedWavFile,
+                        )
+                        val combinedDurationMs = epDurations.sum().coerceIn(6000L, 600_000L)
+                        var cursorMs = 0L
+                        val combinedCues = mutableListOf<SubtitleCue>()
+                        epCuesList.forEachIndexed { idx, cues ->
+                            val epDur = epDurations[idx]
+                            cues.forEach { cue ->
+                                combinedCues.add(
+                                    cue.copy(
+                                        startMs = cursorMs + cue.startMs,
+                                        endMs = (cursorMs + cue.endMs).coerceAtMost(cursorMs + epDur),
+                                    )
+                                )
+                            }
+                            cursorMs += epDur
+                        }
+                        val trimmedCues = if (combinedCues.size > 30) {
+                            val sampled = (0 until 30).map { i ->
+                                val srcIdx = ((i.toDouble() * combinedCues.size) / 30.0)
+                                    .toInt()
+                                    .coerceIn(0, combinedCues.lastIndex)
+                                combinedCues[srcIdx]
+                            }
+                            recalibrateSubtitles(sampled, combinedDurationMs)
+                        } else {
+                            combinedCues
+                        }
+
+                        val combinedFileName = "kisah_${System.currentTimeMillis()}_full.mp4"
+                        val combinedMp4 = File(fileStorage.getVideosDir(), combinedFileName)
+                        val combinedTitle = if (batchMode == BatchOutputMode.BOTH) {
+                            "[Gabungan $totalParts Video] ${script.title}".take(150)
+                        } else {
+                            script.title.take(150)
+                        }
+                        val combinedMoodSegments = ProceduralMusicSynthesizer.resolveSegmentsForScenes(
+                            musicMood = activeConfig.narrationMusic,
+                            sceneDurationsMs = epDurations,
+                            sceneMoods = scenes.map { it.sceneMood },
+                        )
+
+                        val fullSpec = Mp4RenderSpec(
+                            title = combinedTitle,
+                            eraLabel = script.eraLabel,
+                            template = template,
+                            assets = visualResult.assets,
+                            subtitles = trimmedCues,
+                            wavAudioFile = combinedWavFile,
+                            totalDurationMs = combinedDurationMs,
+                            captionFont = fontOpt,
+                            captionPosition = posOpt,
+                            captionSizeSp = sizeSp,
+                            captionColorHex = colorHex,
+                            captionBoxStyle = boxOpt,
+                            captionTextShape = shapeOpt,
+                            captionPosX = dragX,
+                            captionPosY = dragY,
+                            aspectRatio = activeConfig.videoAspectRatio,
+                            animateUploadedImagesAsGif = activeConfig.animateUploadedImagesAsGif,
+                            narrationMusic = activeConfig.narrationMusic,
+                            musicVolume = activeConfig.musicVolume,
+                            moodAudioSegments = combinedMoodSegments,
+                            outputMp4File = combinedMp4,
+                        )
+
+                        val jobIndexBase = completedEncodeJobs
+                        mp4Assembler.assembleMp4(fullSpec) { encodeFraction ->
+                            val batchFrac = (jobIndexBase + encodeFraction) / totalEncodeJobs.coerceAtLeast(1)
+                            _renderProgress.value = RenderProgress.Running(
+                                stageTitle = "4/4 Merakit Video Gabungan Utuh",
+                                stageDetail = "Menyatukan $totalParts adegan (${activeConfig.videoAspectRatio.id}) + musik ${activeConfig.narrationMusic.label}...",
+                                progress = 0.48f + batchFrac * 0.46f,
+                            )
+                        }
+                        if (activeConfig.animateUploadedImagesAsGif) {
+                            withContext(Dispatchers.Default) {
+                                runCatching {
+                                    AnimatedGifExporter.exportAnimatedMoodGif(
+                                        assets = visualResult.assets,
+                                        aspectRatio = activeConfig.videoAspectRatio,
+                                        outputGifFile = fileStorage.gifFileForMp4(combinedFileName),
+                                        framesPerScene = 5,
+                                        delayCs = 12,
+                                    )
+                                }
+                            }
+                        }
+
+                        val fullProject = VideoProject(
+                            userId = currentUserId,
+                            title = combinedTitle,
+                            prompt = rawPrompt,
+                            eraLabel = script.eraLabel,
+                            templateId = template.id,
+                            narrationScript = scenes.joinToString("\n\n") { it.narrationText }.take(4000),
+                            subtitles = trimmedCues,
+                            captionFont = fontOpt.id,
+                            captionPosition = posOpt.id,
+                            captionSizeSp = sizeSp.toLong(),
+                            captionColorHex = colorHex,
+                            captionBoxStyle = boxOpt.id,
+                            durationMs = combinedDurationMs,
+                            localFileName = combinedFileName,
+                            generationSource = script.source,
+                        )
+                        val savedId = repository.createVideoProject(currentUserId, fullProject)
+                            .getOrElse { err ->
+                                throw IllegalStateException("Video gabungan selesai dibuat, tetapi gagal disimpan: ${err.message}")
+                            }
+                        combinedProject = fullProject.copy(id = savedId)
+                    }
+                } finally {
+                    visualResult.assets.forEach { asset ->
+                        asset.motionFrames?.forEach { if (!it.isRecycled) it.recycle() }
+                        if (!asset.bitmap.isRecycled) asset.bitmap.recycle()
+                    }
+                }
+
+                val batchList = buildList {
+                    combinedProject?.let { add(it) }
+                    addAll(separateProjects)
+                }
+                _lastGeneratedBatch.value = batchList
+                _activeProject.value = batchList.firstOrNull()
+
+                val summaryMessage = when (batchMode) {
+                    BatchOutputMode.BOTH ->
+                        "$totalParts video bersambung + 1 video gabungan \"${script.title}\" berhasil dibuat!"
+                    BatchOutputMode.SEPARATE_FIVE ->
+                        "$totalParts Video Terpisah \"${script.title}\" berhasil dibuat!"
+                    BatchOutputMode.COMBINED_ONE ->
+                        "Video Komplit ($totalParts video jadi 1) \"${script.title}\" berhasil dibuat!"
+                }
+                _renderProgress.value = RenderProgress.Completed(
+                    message = summaryMessage,
+                    fallbackNote = fallbackNotices.takeIf { it.isNotEmpty() }?.joinToString("\n"),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Video generation failed", e)
+                _renderProgress.value = RenderProgress.Failed(
+                    e.localizedMessage ?: "Gagal membuat video sejarah."
+                )
+            } finally {
+                workDir.deleteRecursively()
+                epWavFiles.forEach { runCatching { it.delete() } }
+                runCatching { combinedWavFile.delete() }
+            }
+        }
+    }
+
+    fun applyCaptionsAndRerender(
+        project: VideoProject,
+        updatedTitle: String,
+        updatedNarration: String,
+        updatedCues: List<SubtitleCue>,
+        font: CaptionFontOption,
+        position: CaptionPositionOption,
+        sizeSp: Int,
+        colorHex: String,
+        boxStyle: CaptionBoxStyleOption,
+        textShape: CaptionTextShape = localConfig.value.captionTextShape,
+        posX: Float = captionDragPosition.value.first,
+        posY: Float = captionDragPosition.value.second,
+    ) {
+        if (activeGenerationJob?.isActive == true) return
+        val clampedX = posX.coerceIn(0.08f, 0.92f)
+        val clampedY = posY.coerceIn(0.08f, 0.92f)
+        val safeSizeSp = sizeSp.coerceIn(8, 32)
+        val config = localConfig.value.copy(
+            narrationVoice = selectedVoice.value,
+            captionFont = font,
+            captionPosition = position,
+            captionSizeSp = safeSizeSp,
+            captionColorHex = colorHex,
+            captionBoxStyle = boxStyle,
+            captionTextShape = textShape,
+            captionPosX = clampedX,
+            captionPosY = clampedY,
+            videoAspectRatio = selectedAspectRatio.value,
+            animateUploadedImagesAsGif = animateImagesAsGif.value,
+            narrationMusic = selectedMusicMood.value,
+            musicVolume = musicVolume.value,
+        )
+        _captionDragOverride.value = clampedX to clampedY
+        _captionSizeOverride.value = safeSizeSp
+        viewModelScope.launch {
+            settingsDataStore.updateConfig(config)
+        }
+        val template = VideoTemplate.fromId(project.templateId)
+        val jobId = "rerender_${System.currentTimeMillis()}"
+
+        activeGenerationJob = viewModelScope.launch {
+            try {
+                _renderProgress.value = RenderProgress.Running(
+                    stageTitle = "Memperbarui Teks Otomatis",
+                    stageDetail = "Menyelaraskan narasi & merender ulang MP4...",
+                    progress = 0.18f,
+                )
+
+                val cleanNarration = updatedNarration.trim().ifBlank { project.narrationScript }
+                val cleanCues = updatedCues.ifEmpty {
+                    splitNarrationIntoCues(cleanNarration, project.durationMs)
+                }
+
+                val wavFile = File(fileStorage.getAudioCacheDir(), "$jobId.wav")
+                val ttsResult = ttsAdapter.synthesizeNarration(
+                    text = cleanNarration,
+                    targetDurationMs = project.durationMs,
+                    config = config,
+                    outputWavFile = wavFile,
+                )
+                val newlyClonedId = ttsResult.newlyClonedElevenLabsVoiceId
+                val selCustom = config.selectedCustomVoice
+                if (!newlyClonedId.isNullOrBlank() && selCustom != null &&
+                    selCustom.elevenLabsClonedVoiceId != newlyClonedId
+                ) {
+                    val updatedVoices = localConfig.value.customVoices.map { entry ->
+                        if (entry.id == selCustom.id) entry.copy(elevenLabsClonedVoiceId = newlyClonedId) else entry
+                    }
+                    settingsDataStore.updateConfig(localConfig.value.copy(customVoices = updatedVoices))
+                }
+
+                val finalDurationMs = ttsResult.durationMs.coerceIn(6000L, 60_000L)
+                val syncedCues = recalibrateSubtitles(cleanCues, finalDurationMs)
+
+                val scenes = syncedCues.mapIndexed { idx, cue ->
+                    val dur = (cue.endMs - cue.startMs).coerceAtLeast(1500L)
+                    HistoricalScene(
+                        index = idx,
+                        title = updatedTitle.ifBlank { project.title },
+                        visualPrompt = project.prompt,
+                        narrationText = cue.text,
+                        eraTag = project.eraLabel,
+                        durationMs = dur,
+                        sceneMood = com.example.model.StoryMood.inferFromTextAndAction(
+                            title = updatedTitle.ifBlank { project.title },
+                            visualPrompt = project.prompt,
+                            narrationText = cue.text,
+                        ),
+                    )
+                }
+
+                val workDir = fileStorage.getWorkDir(jobId)
+                val visualResult = videoVisualAdapter.prepareVisualAssets(
+                    scenes = scenes,
+                    template = template,
+                    config = config.copy(economyMode = true), // Reuse fast historical visual renderer on caption edit
+                    workDir = workDir,
+                )
+
+                val newFileName = "kisah_${System.currentTimeMillis()}.mp4"
+                val outputMp4 = File(fileStorage.getVideosDir(), newFileName)
+                val rerenderMoodSegments = ProceduralMusicSynthesizer.resolveSegmentsForScenes(
+                    musicMood = config.narrationMusic,
+                    sceneDurationsMs = scenes.map { it.durationMs },
+                    sceneMoods = scenes.map { it.sceneMood },
+                )
+
+                val spec = Mp4RenderSpec(
+                    title = updatedTitle.ifBlank { project.title },
+                    eraLabel = project.eraLabel,
+                    template = template,
+                    assets = visualResult.assets,
+                    subtitles = syncedCues,
+                    wavAudioFile = ttsResult.wavFile,
+                    totalDurationMs = finalDurationMs,
+                    captionFont = font,
+                    captionPosition = position,
+                    captionSizeSp = sizeSp,
+                    captionColorHex = colorHex,
+                    captionBoxStyle = boxStyle,
+                    captionTextShape = textShape,
+                    captionPosX = clampedX,
+                    captionPosY = clampedY,
+                    aspectRatio = config.videoAspectRatio,
+                    animateUploadedImagesAsGif = config.animateUploadedImagesAsGif,
+                    narrationMusic = config.narrationMusic,
+                    musicVolume = config.musicVolume,
+                    moodAudioSegments = rerenderMoodSegments,
+                    outputMp4File = outputMp4,
+                )
+
+                mp4Assembler.assembleMp4(spec) { p ->
+                    _renderProgress.value = RenderProgress.Running(
+                        stageTitle = "Merender Ulang MP4 + Subtitle",
+                        stageDetail = "Menerapkan gaya ${font.label} (${position.label})...",
+                        progress = 0.30f + p * 0.65f,
+                    )
+                }
+                if (config.animateUploadedImagesAsGif && visualResult.assets.isNotEmpty()) {
+                    withContext(Dispatchers.Default) {
+                        runCatching {
+                            AnimatedGifExporter.exportAnimatedMoodGif(
+                                assets = visualResult.assets,
+                                aspectRatio = config.videoAspectRatio,
+                                outputGifFile = fileStorage.gifFileForMp4(newFileName),
+                                framesPerScene = 5,
+                                delayCs = 12,
+                            )
+                        }
+                    }
+                }
+
+                visualResult.assets.forEach { it.bitmap.recycle() }
+                workDir.deleteRecursively()
+
+                val oldFileName = project.localFileName
+                val updatedProject = project.copy(
+                    title = updatedTitle.trim().take(150).ifBlank { project.title },
+                    narrationScript = cleanNarration,
+                    subtitles = syncedCues,
+                    captionFont = font.id,
+                    captionPosition = position.id,
+                    captionSizeSp = sizeSp.toLong(),
+                    captionColorHex = colorHex,
+                    captionBoxStyle = boxStyle.id,
+                    durationMs = finalDurationMs,
+                    localFileName = newFileName,
+                )
+
+                if (project.id.isNotBlank()) {
+                    val res = repository.updateVideoProject(currentUserId, project.id, updatedProject)
+                    if (res.isFailure) {
+                        _statusBanner.value = "MP4 diperbarui lokal, gagal sinkronisasi cloud: ${res.exceptionOrNull()?.message}"
+                    }
+                }
+                if (oldFileName.isNotBlank() && oldFileName != newFileName) {
+                    fileStorage.deleteLocalVideo(oldFileName)
+                }
+
+                _activeProject.value = updatedProject
+                _renderProgress.value = RenderProgress.Completed(
+                    message = "Teks Otomatis diterapkan & MP4 berhasil dirender ulang!"
+                )
+                _selectedTab.value = StudioTab.VIDEO
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Caption rerender failed", e)
+                _renderProgress.value = RenderProgress.Failed(
+                    e.localizedMessage ?: "Gagal merender ulang subtitle MP4."
+                )
+            }
+        }
+    }
+
+    fun downloadProjectMp4(project: VideoProject) {
+        viewModelScope.launch {
+            val res = fileStorage.exportToDeviceGallery(project.localFileName, project.title)
+            _statusBanner.value = res.fold(
+                onSuccess = { msg -> "Berhasil diunduh: $msg" },
+                onFailure = { err -> "Gagal mengunduh MP4: ${err.message}" },
+            )
+        }
+    }
+
+    fun downloadAllBatchProjects() {
+        val list = _lastGeneratedBatch.value
+        if (list.isEmpty()) return
+        viewModelScope.launch {
+            var successCount = 0
+            list.forEach { proj ->
+                val res = fileStorage.exportToDeviceGallery(proj.localFileName, proj.title)
+                if (res.isSuccess) successCount++
+            }
+            _statusBanner.value = if (successCount == list.size) {
+                "Semua $successCount video MP4 disimpan ke folder Movies/KisahLayar."
+            } else {
+                "$successCount dari ${list.size} video berhasil diunduh ke Galeri."
+            }
+        }
+    }
+
+    fun buildShareIntent(project: VideoProject): Intent? =
+        fileStorage.buildShareIntent(project.localFileName, project.title)
+
+    fun deleteProject(project: VideoProject) {
+        viewModelScope.launch {
+            fileStorage.deleteLocalVideo(project.localFileName)
+            if (project.id.isNotBlank()) {
+                val res = repository.deleteVideoProject(currentUserId, project.id)
+                if (res.isFailure) {
+                    _statusBanner.value = "Gagal menghapus dari cloud: ${res.exceptionOrNull()?.message}"
+                    return@launch
+                }
+            }
+            _lastGeneratedBatch.value = _lastGeneratedBatch.value.filterNot { it.id == project.id }
+            if (_activeProject.value?.id == project.id) {
+                _activeProject.value = _lastGeneratedBatch.value.firstOrNull()
+            }
+            _statusBanner.value = "Video \"${project.title}\" dihapus."
+        }
+    }
+
+    fun saveSettings(newConfig: LocalApiConfig) {
+        viewModelScope.launch {
+            _selectedVoice.value = newConfig.narrationVoice
+            settingsDataStore.updateConfig(newConfig)
+            _selectedTemplate.value = VideoTemplate.fromId(newConfig.defaultTemplateId)
+            val cloudVideoProvider = when (newConfig.videoProvider) {
+                VideoProviderOption.VIDOGRID_API,
+                VideoProviderOption.KIE_AI -> VideoProviderOption.LUMA_COMPATIBLE.id
+                else -> newConfig.videoProvider.id
+            }
+            val cloudPrefs = UserPreferences(
+                userId = currentUserId,
+                economyMode = newConfig.economyMode,
+                defaultTemplateId = newConfig.defaultTemplateId,
+                ttsProvider = newConfig.ttsProvider.id,
+                videoProvider = cloudVideoProvider,
+                captionFont = newConfig.captionFont.id,
+                captionPosition = newConfig.captionPosition.id,
+            )
+            val res = repository.savePreferences(currentUserId, cloudPrefs)
+            _statusBanner.value = if (res.isSuccess) {
+                "Pengaturan API, Mode Hemat & Template tersimpan."
+            } else {
+                "Tersimpan di perangkat (sinkronisasi cloud tertunda: ${res.exceptionOrNull()?.message})."
+            }
+        }
+    }
+
+    fun addUnifiedApiKeys(
+        rawInput: String,
+        platformOverride: IntegratedPlatform? = null,
+        manualCredits: Double? = null,
+        customEndpoint: String = "",
+    ) {
+        val parsed = parseUnifiedApiKeysInput(
+            rawInput = rawInput,
+            selectedPlatformOverride = platformOverride,
+            defaultManualCredits = manualCredits,
+        )
+        if (parsed.isEmpty()) {
+            _statusBanner.value = "Masukkan minimal 1 API Key pada kolom kunci."
+            return
+        }
+        viewModelScope.launch {
+            val currentCfg = localConfig.value
+            val existingKeys = currentCfg.creditKeys.map { it.apiKey.trim() }.toSet()
+            val freshItems = parsed.filterNot { it.apiKey in existingKeys }
+            if (freshItems.isEmpty()) {
+                _statusBanner.value = "Semua API Key tersebut sudah ada di daftar kunci aktif."
+                return@launch
+            }
+
+            _isRefreshingCredits.value = true
+            val newEntries = mutableListOf<ApiKeyCreditEntry>()
+            var syncedCount = 0
+            try {
+                freshItems.forEachIndexed { idx, item ->
+                    val plat = item.platform
+                    val resolvedEndpoint = customEndpoint.trim().ifBlank { plat.defaultEndpoint }
+                    val fallbackCredits = item.manualCredits
+                        ?: if (plat == IntegratedPlatform.VIDOGRID) 0.0 else 0.0
+                    var resolvedCredits = fallbackCredits
+                    var syncedAt = 0L
+
+                    if (plat.supportsLiveBalanceSync) {
+                        videoVisualAdapter.fetchPlatformCreditBalance(plat, item.apiKey)
+                            .onSuccess { live ->
+                                resolvedCredits = live
+                                syncedAt = System.currentTimeMillis()
+                                syncedCount++
+                            }
+                    }
+
+                    val countIdx = currentCfg.creditKeys.size + newEntries.size + 1
+                    val entryLabel = if (!item.label.isNullOrBlank()) {
+                        "${plat.shortLabel} (${item.label}) #$countIdx"
+                    } else {
+                        "${plat.shortLabel} #$countIdx"
+                    }
+
+                    newEntries.add(
+                        ApiKeyCreditEntry(
+                            id = "key_${System.currentTimeMillis()}_$idx",
+                            label = entryLabel,
+                            provider = plat.videoProvider ?: VideoProviderOption.KIE_AI,
+                            apiKey = item.apiKey,
+                            endpoint = resolvedEndpoint,
+                            credits = resolvedCredits,
+                            isActive = true,
+                            lastSyncedAtMs = syncedAt,
+                            platformId = plat.id,
+                        )
+                    )
+                }
+            } finally {
+                _isRefreshingCredits.value = false
+            }
+
+            val updatedList = currentCfg.creditKeys + newEntries
+            val updatedCfg = syncLegacyProvidersFromPool(currentCfg.copy(creditKeys = updatedList))
+            settingsDataStore.updateConfig(updatedCfg)
+
+            val totalStr = formatCreditCount(updatedCfg.totalAvailableCredits)
+            _statusBanner.value = "${newEntries.size} kunci platform ditambahkan" +
+                (if (syncedCount > 0) " ($syncedCount saldo tersinkron)" else "") +
+                ". Total gabungan semua kredit: $totalStr kredit."
+        }
+    }
+
+    fun addCreditKey(
+        label: String,
+        provider: VideoProviderOption,
+        apiKey: String,
+        manualCredits: Double,
+        endpoint: String = provider.defaultEndpoint,
+    ) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isBlank()) {
+            _statusBanner.value = "Masukkan API Key terlebih dahulu."
+            return
+        }
+        viewModelScope.launch {
+            val currentCfg = localConfig.value
+            val plat = IntegratedPlatform.fromVideoProvider(provider)
+            val cleanEndpoint = endpoint.trim().ifBlank { provider.defaultEndpoint }
+            val cleanLabel = label.trim().ifBlank { "${plat.shortLabel} #${currentCfg.creditKeys.size + 1}" }
+
+            var resolvedCredits = manualCredits.coerceAtLeast(0.0)
+            var syncedAt = 0L
+            var syncWarning: String? = null
+
+            if (plat.supportsLiveBalanceSync) {
+                _isRefreshingCredits.value = true
+                try {
+                    videoVisualAdapter.fetchPlatformCreditBalance(plat, cleanKey)
+                        .onSuccess { live ->
+                            resolvedCredits = live
+                            syncedAt = System.currentTimeMillis()
+                        }.onFailure { err ->
+                            syncWarning = err.message
+                        }
+                } finally {
+                    _isRefreshingCredits.value = false
+                }
+            }
+
+            val entry = ApiKeyCreditEntry(
+                id = "key_${System.currentTimeMillis()}",
+                label = cleanLabel,
+                provider = provider,
+                apiKey = cleanKey,
+                endpoint = cleanEndpoint,
+                credits = resolvedCredits,
+                isActive = true,
+                lastSyncedAtMs = syncedAt,
+                platformId = plat.id,
+            )
+
+            val updatedCfg = syncLegacyProvidersFromPool(
+                currentCfg.copy(creditKeys = currentCfg.creditKeys + entry)
+            )
+            settingsDataStore.updateConfig(updatedCfg)
+
+            val creditStr = formatCreditCount(resolvedCredits)
+            _statusBanner.value = if (provider == VideoProviderOption.VIDOGRID_API && resolvedCredits <= 0.0) {
+                "Kunci \"$cleanLabel\" ditambahkan (0 kredit — tetap aktif untuk mode ${currentCfg.vidogridModel.shortName})."
+            } else if (syncWarning == null) {
+                "Kunci \"$cleanLabel\" ditambahkan ($creditStr kredit). Total semua kunci: ${formatCreditCount(updatedCfg.totalAvailableCredits)} kredit."
+            } else {
+                "Kunci \"$cleanLabel\" disimpan ($creditStr kredit manual; cek saldo: $syncWarning)."
+            }
+        }
+    }
+
+    fun saveTtsKey(
+        provider: TtsProviderOption,
+        apiKey: String,
+        endpoint: String,
+    ) {
+        val plat = IntegratedPlatform.fromTtsProvider(provider) ?: return
+        addUnifiedApiKeys(
+            rawInput = apiKey,
+            platformOverride = plat,
+            manualCredits = null,
+            customEndpoint = endpoint,
+        )
+    }
+
+    fun toggleTtsKeyActive(preferredProvider: TtsProviderOption) {
+        viewModelScope.launch {
+            val current = localConfig.value
+            val nextProvider = if (current.ttsProvider == TtsProviderOption.ANDROID_NATIVE) {
+                if (preferredProvider == TtsProviderOption.ANDROID_NATIVE) TtsProviderOption.ELEVENLABS else preferredProvider
+            } else {
+                TtsProviderOption.ANDROID_NATIVE
+            }
+            settingsDataStore.updateConfig(current.copy(ttsProvider = nextProvider))
+        }
+    }
+
+    fun clearTtsKey() {
+        viewModelScope.launch {
+            val updated = localConfig.value.copy(
+                ttsProvider = TtsProviderOption.ANDROID_NATIVE,
+                ttsApiKey = "",
+                ttsEndpoint = "",
+            )
+            settingsDataStore.updateConfig(updated)
+            _statusBanner.value = "Kunci TTS dihapus; kembali ke TTS perangkat Android gratis."
+        }
+    }
+
+    fun updateVidoGridModel(model: VidoGridModelOption) {
+        viewModelScope.launch {
+            settingsDataStore.updateConfig(localConfig.value.copy(vidogridModel = model))
+        }
+    }
+
+    fun toggleCreditKeyActive(keyId: String) {
+        viewModelScope.launch {
+            val currentCfg = localConfig.value
+            val updated = currentCfg.creditKeys.map { entry ->
+                if (entry.id == keyId) entry.copy(isActive = !entry.isActive) else entry
+            }
+            settingsDataStore.updateConfig(syncLegacyProvidersFromPool(currentCfg.copy(creditKeys = updated)))
+        }
+    }
+
+    fun removeCreditKey(keyId: String) {
+        viewModelScope.launch {
+            val currentCfg = localConfig.value
+            val target = currentCfg.creditKeys.firstOrNull { it.id == keyId }
+            val updated = currentCfg.creditKeys.filterNot { it.id == keyId }
+            settingsDataStore.updateConfig(syncLegacyProvidersFromPool(currentCfg.copy(creditKeys = updated)))
+            if (target != null) {
+                _statusBanner.value = "Kunci \"${target.label}\" dihapus. Total gabungan: ${formatCreditCount(updated.filter { it.isActive }.sumOf { it.credits })} kredit."
+            }
+        }
+    }
+
+    fun updateCreditsPerScene(costPerScene: Double) {
+        viewModelScope.launch {
+            val sanitized = costPerScene.coerceIn(1.0, 200.0)
+            settingsDataStore.updateConfig(localConfig.value.copy(creditsPerScene = sanitized))
+        }
+    }
+
+    fun refreshAllCreditBalances() {
+        if (_isRefreshingCredits.value) return
+        viewModelScope.launch {
+            val currentCfg = localConfig.value
+            if (currentCfg.creditKeys.isEmpty()) {
+                _statusBanner.value = "Belum ada kunci API di kolom kunci. Tempel kunci platform Anda di Pengaturan."
+                return@launch
+            }
+            val syncIndices = currentCfg.creditKeys.indices.filter { idx ->
+                val e = currentCfg.creditKeys[idx]
+                e.apiKey.isNotBlank() && e.platform.supportsLiveBalanceSync
+            }
+            if (syncIndices.isEmpty()) {
+                _statusBanner.value = "Total gabungan semua kredit aktif: ${formatCreditCount(currentCfg.totalAvailableCredits)} kredit."
+                return@launch
+            }
+            _isRefreshingCredits.value = true
+            try {
+                val mutableList = currentCfg.creditKeys.toMutableList()
+                var successCount = 0
+                var lastErr: String? = null
+                for (idx in syncIndices) {
+                    val entry = mutableList[idx]
+                    videoVisualAdapter.fetchPlatformCreditBalance(entry.platform, entry.apiKey)
+                        .onSuccess { liveCredits ->
+                            mutableList[idx] = entry.copy(
+                                credits = liveCredits,
+                                lastSyncedAtMs = System.currentTimeMillis(),
+                            )
+                            successCount++
+                        }
+                        .onFailure { err ->
+                            lastErr = err.message
+                        }
+                }
+                val updatedCfg = syncLegacyProvidersFromPool(currentCfg.copy(creditKeys = mutableList))
+                settingsDataStore.updateConfig(updatedCfg)
+                val totalStr = formatCreditCount(updatedCfg.totalAvailableCredits)
+                _statusBanner.value = if (successCount > 0) {
+                    "$successCount kunci disinkronkan. Total gabungan semua platform: $totalStr kredit."
+                } else {
+                    "Gagal cek saldo (${lastErr ?: "periksa koneksi/key"}). Total gabungan tersimpan: $totalStr kredit."
+                }
+            } finally {
+                _isRefreshingCredits.value = false
+            }
+        }
+    }
+
+    private fun syncLegacyProvidersFromPool(cfg: LocalApiConfig): LocalApiConfig {
+        val activeVideo = cfg.activeVideoCreditKeys.firstOrNull()
+        val activeTts = cfg.activeTtsCreditKeys.maxByOrNull { it.credits }
+        return cfg.copy(
+            videoProvider = activeVideo?.provider ?: VideoProviderOption.FALLBACK_CANVAS,
+            videoApiKey = activeVideo?.apiKey.orEmpty(),
+            videoEndpoint = activeVideo?.endpoint.orEmpty(),
+            ttsProvider = activeTts?.platform?.ttsProvider ?: if (cfg.creditKeys.any { it.isTtsPlatform }) TtsProviderOption.ANDROID_NATIVE else cfg.ttsProvider,
+            ttsApiKey = activeTts?.apiKey ?: if (cfg.creditKeys.any { it.isTtsPlatform }) "" else cfg.ttsApiKey,
+            ttsEndpoint = activeTts?.endpoint ?: if (cfg.creditKeys.any { it.isTtsPlatform }) "" else cfg.ttsEndpoint,
+        )
+    }
+
+    private fun formatCreditCount(value: Double): String =
+        java.lang.String.format(java.util.Locale.US, "%.1f", value).removeSuffix(".0")
+
+    fun splitNarrationIntoCues(narration: String, totalDurationMs: Long): List<SubtitleCue> {
+        val rawSentences = narration.split(Regex("(?<=[.!?])\\s+|\\n+"))
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        val lines = if (rawSentences.isEmpty()) {
+            listOf(narration.trim().ifBlank { "Kisah sejarah Nusantara." })
+        } else {
+            rawSentences.take(20)
+        }
+        val sliceMs = (totalDurationMs / lines.size).coerceAtLeast(1500L)
+        return lines.mapIndexed { idx, line ->
+            val start = idx * sliceMs
+            val end = if (idx == lines.lastIndex) totalDurationMs.coerceAtLeast(start + 1500L) else (idx + 1) * sliceMs
+            SubtitleCue(startMs = start, endMs = end, text = line)
+        }
+    }
+
+    private fun recalibrateSubtitles(cues: List<SubtitleCue>, totalDurationMs: Long): List<SubtitleCue> {
+        if (cues.isEmpty()) return emptyList()
+        val oldTotal = cues.maxOf { it.endMs }.coerceAtLeast(1000L)
+        return cues.mapIndexed { idx, cue ->
+            val start = (cue.startMs * totalDurationMs) / oldTotal
+            val end = if (idx == cues.lastIndex) {
+                totalDurationMs
+            } else {
+                ((cue.endMs * totalDurationMs) / oldTotal).coerceAtLeast(start + 400L)
+            }
+            cue.copy(startMs = start, endMs = end)
+        }
+    }
+
+    private fun combineWavsTo44100Mono(
+        wavFiles: List<File>,
+        durationsMs: List<Long>,
+        outputWavFile: File,
+    ) {
+        val targetRate = 44100
+        val outStream = ByteArrayOutputStream()
+        wavFiles.forEachIndexed { idx, wavFile ->
+            val targetDurMs = durationsMs.getOrElse(idx) { 5000L }.coerceAtLeast(1000L)
+            val targetCount = ((targetDurMs * targetRate) / 1000L).toInt().coerceAtLeast(targetRate)
+            val resampled = ShortArray(targetCount)
+
+            if (wavFile.exists() && wavFile.length() > 44L) {
+                runCatching {
+                    val bytes = wavFile.readBytes()
+                    val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                    val channels = bb.getShort(22).toInt().coerceIn(1, 2)
+                    val srcRate = bb.getInt(24).coerceIn(8000, 96000)
+
+                    var dataOffset = 44
+                    var dataSize = (bytes.size - 44).coerceAtLeast(0)
+                    var pos = 12
+                    while (pos + 8 <= bytes.size) {
+                        val chunkId = String(bytes, pos, 4)
+                        val chunkSize = bb.getInt(pos + 4).coerceAtLeast(0)
+                        if (chunkId == "data") {
+                            dataOffset = pos + 8
+                            dataSize = chunkSize.coerceAtMost(bytes.size - dataOffset)
+                            break
+                        }
+                        pos += 8 + chunkSize
+                    }
+
+                    val srcFrameCount = dataSize / (2 * channels)
+                    if (srcFrameCount > 0) {
+                        val srcMono = ShortArray(srcFrameCount)
+                        for (i in 0 until srcFrameCount) {
+                            val byteIdx = dataOffset + i * 2 * channels
+                            if (byteIdx + 1 < bytes.size) {
+                                srcMono[i] = bb.getShort(byteIdx)
+                            }
+                        }
+                        val ratio = srcRate.toDouble() / targetRate.toDouble()
+                        val copyCount = ((srcFrameCount.toDouble() / ratio).toInt()).coerceAtMost(targetCount)
+                        for (i in 0 until copyCount) {
+                            val srcPos = i * ratio
+                            val i0 = srcPos.toInt().coerceIn(0, srcFrameCount - 1)
+                            val i1 = (i0 + 1).coerceIn(0, srcFrameCount - 1)
+                            val frac = srcPos - i0
+                            val sample = srcMono[i0] * (1.0 - frac) + srcMono[i1] * frac
+                            resampled[i] = sample.roundToInt()
+                                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                                .toShort()
+                        }
+                    }
+                }
+            }
+
+            val chunkBytes = ByteArray(resampled.size * 2)
+            val outBb = ByteBuffer.wrap(chunkBytes).order(ByteOrder.LITTLE_ENDIAN)
+            for (sample in resampled) {
+                outBb.putShort(sample)
+            }
+            outStream.write(chunkBytes)
+        }
+
+        ModularNarrationTtsAdapter.writePcm16Wav(
+            outputFile = outputWavFile,
+            pcmData = outStream.toByteArray(),
+            sampleRate = targetRate,
+            channels = 1,
+        )
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        ttsAdapter.stopPreview()
+    }
+}

@@ -1,0 +1,194 @@
+{
+  "entities": {
+    "SubtitleCue": {
+      "title": "SubtitleCue",
+      "description": "Synchronized subtitle segment embedded inside a VideoProject.",
+      "type": "object",
+      "properties": {
+        "startMs": {
+          "type": "integer",
+          "description": "Start timestamp in milliseconds."
+        },
+        "endMs": {
+          "type": "integer",
+          "description": "End timestamp in milliseconds."
+        },
+        "text": {
+          "type": "string",
+          "description": "Subtitle line text."
+        }
+      },
+      "required": ["startMs", "endMs", "text"]
+    },
+    "VideoProject": {
+      "title": "VideoProject",
+      "description": "A generated historical video project with narration script, synchronized subtitles, and local MP4 reference.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Google Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Historical story title."
+        },
+        "prompt": {
+          "type": "string",
+          "description": "Original user prompt or historical theme."
+        },
+        "eraLabel": {
+          "type": "string",
+          "description": "Historical era or region tag."
+        },
+        "templateId": {
+          "type": "string",
+          "enum": ["sinematik", "klasik", "dokumenter", "wayang"],
+          "description": "Visual template preset identifier."
+        },
+        "narrationScript": {
+          "type": "string",
+          "description": "Full narration script text."
+        },
+        "subtitles": {
+          "type": "array",
+          "description": "Bounded list (max 30) of SubtitleCue maps."
+        },
+        "captionFont": {
+          "type": "string",
+          "enum": ["Cinzel", "Plus Jakarta Sans", "JetBrains Mono"],
+          "description": "Selected subtitle font family."
+        },
+        "captionPosition": {
+          "type": "string",
+          "enum": ["BOTTOM", "CENTER", "TOP"],
+          "description": "Vertical subtitle placement."
+        },
+        "captionSizeSp": {
+          "type": "integer",
+          "description": "Subtitle text size."
+        },
+        "captionColorHex": {
+          "type": "string",
+          "description": "Hex color string for subtitle text."
+        },
+        "captionBoxStyle": {
+          "type": "string",
+          "enum": ["PILL_DARK", "HIGHLIGHT_GOLD", "MINIMAL_SHADOW"],
+          "description": "Subtitle container styling."
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Total video duration in milliseconds."
+        },
+        "localFileName": {
+          "type": "string",
+          "description": "Local MP4 filename stored in user's app storage."
+        },
+        "generationSource": {
+          "type": "string",
+          "enum": ["gemini_ai", "fallback_hemat"],
+          "description": "Pipeline mode used to generate the script/visuals."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "prompt",
+        "eraLabel",
+        "templateId",
+        "narrationScript",
+        "subtitles",
+        "captionFont",
+        "captionPosition",
+        "captionSizeSp",
+        "captionColorHex",
+        "captionBoxStyle",
+        "durationMs",
+        "localFileName",
+        "generationSource",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Per-user non-secret studio preferences synced across devices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Google Firebase Auth UID."
+        },
+        "economyMode": {
+          "type": "boolean",
+          "description": "Whether Mode Hemat / automatic fallback is enabled."
+        },
+        "defaultTemplateId": {
+          "type": "string",
+          "enum": ["sinematik", "klasik", "dokumenter", "wayang"],
+          "description": "Default video template."
+        },
+        "ttsProvider": {
+          "type": "string",
+          "enum": ["ANDROID_NATIVE", "ELEVENLABS", "OPENAI_COMPATIBLE"],
+          "description": "Selected TTS adapter."
+        },
+        "videoProvider": {
+          "type": "string",
+          "enum": ["FALLBACK_CANVAS", "RUNWAY_COMPATIBLE", "LUMA_COMPATIBLE"],
+          "description": "Selected Text-to-Video visual adapter."
+        },
+        "captionFont": {
+          "type": "string",
+          "enum": ["Cinzel", "Plus Jakarta Sans", "JetBrains Mono"]
+        },
+        "captionPosition": {
+          "type": "string",
+          "enum": ["BOTTOM", "CENTER", "TOP"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "economyMode",
+        "defaultTemplateId",
+        "ttsProvider",
+        "videoProvider",
+        "captionFont",
+        "captionPosition",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/videos/{videoId}": {
+      "schema": { "$ref": "#/entities/VideoProject" },
+      "description": "User-scoped historical video projects and synchronized subtitles."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "User-scoped studio preferences."
+    }
+  }
+}
