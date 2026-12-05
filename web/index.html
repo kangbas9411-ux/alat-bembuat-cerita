@@ -2,370 +2,333 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>KisahLayar Studio — Pendamping Web &amp; Prompt Sejarah</title>
-  <meta name="description" content="Pendamping web resmi KisahLayar: susun prompt cerita sejarah, atur rasio 9:16 atau 16:9, musik latar, dan salin ke Gemini atau aplikasi Android KisahLayar." />
-  <style>
-    :root {
-      --bg: #0a140f;
-      --surface: #102018;
-      --surface-high: #162b20;
-      --gold: #e8b84e;
-      --gold-dark: #261900;
-      --emerald: #2fd383;
-      --emerald-container: #134d32;
-      --emerald-light: #bdfbe0;
-      --text: #f3f6f1;
-      --muted: #b5c9bc;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      background: radial-gradient(circle at top right, #133625 0%, var(--bg) 55%);
-      color: var(--text);
-      min-height: 100vh;
-      line-height: 1.5;
-    }
-    header {
-      position: sticky;
-      top: 0;
-      z-index: 10;
-      background: linear-gradient(90deg, var(--surface), rgba(19, 77, 50, 0.65));
-      backdrop-filter: blur(10px);
-      padding: 8px 14px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-    .brand-title {
-      font-size: 14px;
-      font-weight: 700;
-      color: var(--gold);
-    }
-    .brand-sub {
-      font-size: 10px;
-      color: var(--emerald);
-    }
-    .badge {
-      background: var(--emerald-container);
-      color: var(--emerald-light);
-      padding: 5px 10px;
-      border-radius: 999px;
-      font-size: 11px;
-      font-weight: 600;
-      white-space: nowrap;
-    }
-    main {
-      max-width: 820px;
-      margin: 0 auto;
-      padding: 12px 10px 40px;
-      display: grid;
-      gap: 12px;
-    }
-    .card {
-      background: var(--surface);
-      border-radius: 18px;
-      padding: 14px;
-      display: grid;
-      gap: 10px;
-    }
-    h2 {
-      font-size: 14px;
-      color: var(--gold);
-      letter-spacing: 0.3px;
-    }
-    p.muted {
-      font-size: 12px;
-      color: var(--muted);
-    }
-    .grid-2 {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 10px;
-    }
-    label {
-      display: block;
-      font-size: 11px;
-      color: var(--muted);
-      margin-bottom: 4px;
-      font-weight: 600;
-    }
-    input, textarea, select {
-      width: 100%;
-      background: var(--surface-high);
-      color: var(--text);
-      border: 1px solid rgba(47, 211, 131, 0.22);
-      border-radius: 12px;
-      padding: 9px 11px;
-      font-size: 12.5px;
-      font-family: inherit;
-      outline: none;
-    }
-    input:focus, textarea:focus, select:focus {
-      border-color: var(--gold);
-    }
-    .chips {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .chip {
-      background: var(--surface-high);
-      color: var(--muted);
-      border: none;
-      border-radius: 999px;
-      padding: 6px 11px;
-      font-size: 11px;
-      cursor: pointer;
-      font-weight: 600;
-    }
-    .chip.active, .chip:hover {
-      background: var(--emerald-container);
-      color: var(--emerald-light);
-    }
-    .actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-    .btn-primary {
-      background: var(--gold);
-      color: var(--gold-dark);
-      border: none;
-      border-radius: 999px;
-      padding: 9px 16px;
-      font-size: 12px;
-      font-weight: 700;
-      cursor: pointer;
-    }
-    .btn-tonal {
-      background: var(--emerald-container);
-      color: var(--emerald-light);
-      border: none;
-      border-radius: 999px;
-      padding: 9px 14px;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-      text-decoration: none;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .preview-wrap {
-      display: flex;
-      justify-content: center;
-      background: var(--bg);
-      border-radius: 14px;
-      padding: 12px;
-    }
-    .preview-frame {
-      width: 100%;
-      max-width: 480px;
-      aspect-ratio: 16 / 9;
-      border-radius: 12px;
-      background: linear-gradient(155deg, #163b29 0%, #0d1d15 65%, #2a210d 100%);
-      position: relative;
-      display: flex;
-      align-items: flex-end;
-      justify-content: center;
-      padding: 16px;
-      overflow: hidden;
-      transition: all 0.2s ease;
-    }
-    .preview-frame.portrait {
-      max-width: 220px;
-      aspect-ratio: 9 / 16;
-    }
-    .preview-badge {
-      position: absolute;
-      top: 10px;
-      left: 10px;
-      background: rgba(10, 20, 15, 0.78);
-      color: var(--emerald);
-      font-size: 10px;
-      font-weight: 700;
-      padding: 4px 8px;
-      border-radius: 8px;
-    }
-    .preview-caption {
-      text-align: center;
-      font-weight: 700;
-      font-size: 13px;
-      color: #fff7e6;
-      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.9);
-    }
-    pre {
-      background: var(--bg);
-      border-radius: 12px;
-      padding: 12px;
-      font-size: 11.5px;
-      color: var(--emerald-light);
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
-    .toast {
-      font-size: 11.5px;
-      color: var(--emerald);
-      min-height: 18px;
-    }
-    code {
-      background: var(--surface-high);
-      padding: 2px 6px;
-      border-radius: 6px;
-      color: var(--gold);
-      font-size: 11px;
-    }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>KisahLayar — Studio Video Sejarah</title>
+  <meta name="description" content="Studio pembuatan video cerita sejarah dengan narasi suara, pemotong kolase otomatis, subtitle geser jari, musik cerita, dan mode Pro QRIS." />
+  <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <header>
-    <div>
-      <div class="brand-title">KisahLayar Studio</div>
-      <div class="brand-sub" id="statusLine">MP4 16:9 + GIF • 5 Terpisah • Cloudflare Ready</div>
-    </div>
-    <span class="badge">Android + Web</span>
-  </header>
+  <div class="app-shell">
+    <!-- Slim Sticky Top Bar -->
+    <header class="top-bar">
+      <div class="top-bar-inner">
+        <div class="top-brand">
+          <div class="top-title" id="topAppTitle">Studio Video Sejarah</div>
+          <div class="top-sub" id="topAppSubtitle">MP4 16:9 + GIF • 1 Video Komplit • Hemat</div>
+        </div>
+        <button class="btn-generate-top" id="topGenerateBtn" type="button">
+          ✨ Generate
+        </button>
+      </div>
+    </header>
 
-  <main>
-    <section class="card">
-      <h2>PRATINJAU RASIO &amp; NARASI</h2>
-      <div class="preview-wrap">
-        <div class="preview-frame" id="previewFrame">
-          <span class="preview-badge" id="previewBadge">16:9 • Musik Auto • GIF Aktif</span>
-          <div class="preview-caption" id="previewCaption">
-            Malin Kundang — kisah sejarah Nusantara penuh ketegangan.
+    <main class="main-content">
+      <div id="globalAccountBanner" class="banner error hidden"></div>
+      <div id="globalAnnouncementBanner" class="banner info hidden"></div>
+
+      <!-- TAB 1: VIDEO STUDIO -->
+      <section id="tabVideo" class="tab-panel active">
+        <!-- 1. Preview & Quick Icons Under Preview -->
+        <div class="card">
+          <div class="card-row-between">
+            <span class="section-label">🎬 Pertinjauan Video</span>
+            <span class="small-meta" id="previewMetaLabel">Animasi 3D Natural • 16:9</span>
+          </div>
+
+          <div class="preview-stage-wrap">
+            <div class="preview-stage" id="previewStage">
+              <canvas id="previewCanvas" width="720" height="405"></canvas>
+              <video id="previewVideoPlayer" class="hidden" controls playsinline></video>
+              <div class="preview-gif-pill hidden" id="previewGifBadge">GIF: Otomatis Cerita</div>
+
+              <div class="caption-overlay" id="captionOverlay" style="left: 50%; top: 84%; font-size: 17px; color: #FFF7E6;">
+                Malin Kundang — geser posisi &amp; cubit ukuran teks dengan jari.
+              </div>
+
+              <div class="render-progress-overlay hidden" id="renderOverlay">
+                <div style="font-weight:800;color:var(--primary)" id="renderStageTitle">Merakit Video...</div>
+                <div class="muted" id="renderStageDetail">Menyiapkan adegan cerita...</div>
+                <div class="progress-bar-track">
+                  <div class="progress-bar-fill" id="renderProgressBar"></div>
+                </div>
+                <div class="small-meta" id="renderPercentText">0%</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="muted" style="font-size:10px;">
+            Tip: Geser teks narasi di pratinjauan dengan jari Anda; atur ukuran, warna, &amp; bentuk lewat ikon <strong>Teks</strong>.
+          </div>
+
+          <!-- Quick Icon Toolbar Below Preview -->
+          <div class="quick-toolbar" id="quickToolbar"></div>
+
+          <!-- Expandable Quick Tool Panel -->
+          <div class="quick-panel hidden" id="quickPanel"></div>
+
+          <!-- Active Video Result Actions -->
+          <div id="activeResultBox" class="hidden" style="display:flex;flex-direction:column;gap:8px;">
+            <div id="batchSwitcherRow" class="chips-scroll hidden"></div>
+            <div class="row-gap">
+              <button class="btn btn-primary flex-1" id="downloadVideoBtn" type="button">⬇ Download Video</button>
+              <button class="btn btn-emerald flex-1" id="downloadGifBtn" type="button">🎞 Download GIF</button>
+              <button class="btn btn-soft hidden" id="downloadAllBatchBtn" type="button">⬇ Semua</button>
+            </div>
           </div>
         </div>
-      </div>
-    </section>
 
-    <section class="card">
-      <h2>PERENCANA PROMPT KE GEMINI</h2>
-      <div class="chips" id="presetChips">
-        <button class="chip active" data-topic="Malin Kundang">Malin Kundang</button>
-        <button class="chip" data-topic="Sumpah Palapa Gajah Mada">Sumpah Palapa</button>
-        <button class="chip" data-topic="Legenda Roro Jonggrang">Roro Jonggrang</button>
-        <button class="chip" data-topic="Perang Diponegoro 1825">Perang Diponegoro</button>
-        <button class="chip" data-topic="Kerajaan Sriwijaya Maritim">Sriwijaya Maritim</button>
-      </div>
+        <!-- 2. Prompt & Narasi -->
+        <div class="card">
+          <div class="card-row-between">
+            <span class="section-label">✨ Prompt Cerita &amp; Naskah</span>
+            <button class="btn btn-emerald" style="min-height:32px;padding:4px 10px;font-size:10.5px;" id="assistScriptBtn" type="button">
+              ✨ Buat Naskah
+            </button>
+          </div>
 
-      <div>
-        <label for="topicInput">Topik atau Prompt Sejarah</label>
-        <textarea id="topicInput" rows="2">Malin Kundang</textarea>
-      </div>
+          <textarea id="promptInput" rows="2" placeholder="Tulis tema atau alur sejarah (mis. Malin Kundang, Sumpah Palapa)...">Malin Kundang</textarea>
 
-      <div class="grid-2">
-        <div>
-          <label for="ratioSelect">Ukuran Rasio Video</label>
-          <select id="ratioSelect">
-            <option value="16:9">16:9 Landscape (YouTube)</option>
-            <option value="9:16">9:16 Portrait (Shorts / TikTok / Reels)</option>
-          </select>
+          <div class="chips-scroll" id="promptPresetsRow"></div>
+
+          <div id="scriptDraftBox" class="hidden" style="display:flex;flex-direction:column;gap:8px;">
+            <label class="field-label">Naskah Narasi (bisa diedit)</label>
+            <textarea id="narrationInput" rows="3"></textarea>
+            <div id="sceneListPreview" style="display:flex;flex-direction:column;gap:5px;"></div>
+          </div>
         </div>
-        <div>
-          <label for="countInput">Jumlah Video / Bagian (1–25)</label>
-          <input id="countInput" type="number" min="1" max="25" value="5" />
+
+        <!-- 3. Ringkasan Kredit Gabungan -->
+        <div class="card">
+          <div class="card-row-between">
+            <span class="section-label" id="studioCreditSummary">💳 KREDIT: 0 Kredit</span>
+            <span class="status-pill locked" id="studioProBadge">PRO</span>
+          </div>
+          <div class="row-gap">
+            <button class="btn btn-soft flex-1" id="studioCheckCreditsBtn" type="button">🔄 Cek Saldo</button>
+            <button class="btn btn-emerald flex-1" id="studioGoSettingsBtn" type="button">🔑 Kelola Kunci &amp; Pro</button>
+          </div>
         </div>
-        <div>
-          <label for="outputSelect">Mode Output</label>
-          <select id="outputSelect">
-            <option value="terpisah">Video Terpisah (Multi File)</option>
-            <option value="komplit">Video Komplit (1 File Gabungan)</option>
-          </select>
+      </section>
+
+      <!-- TAB 2: GALERI -->
+      <section id="tabGallery" class="tab-panel">
+        <div class="card">
+          <div class="card-row-between">
+            <div>
+              <div class="section-label">📁 Galeri Video Tersimpan</div>
+              <div class="muted">Daftar hasil generate yang siap diputar atau diunduh.</div>
+            </div>
+            <button class="btn btn-primary" id="galleryNewVideoBtn" type="button">+ Buat Baru</button>
+          </div>
         </div>
+        <div id="galleryListContainer" style="display:flex;flex-direction:column;gap:10px;"></div>
+      </section>
+
+      <!-- TAB 3: PENGATURAN -->
+      <section id="tabSettings" class="tab-panel">
+        <!-- Akun Google & Status Pro -->
+        <div class="card">
+          <div class="card-row-between">
+            <div>
+              <div style="font-weight:700;font-size:14px;" id="accountDisplayName">Belum Masuk Google</div>
+              <div class="muted" id="accountEmailText">Masuk dengan akun Google untuk sinkronisasi Pro &amp; Admin.</div>
+            </div>
+            <span class="status-pill locked" id="accountProStatusBadge">PRO TERKUNCI</span>
+          </div>
+
+          <div class="row-gap">
+            <button class="btn btn-primary flex-1" id="googleSignInBtn" type="button">Masuk dengan Google</button>
+            <button class="btn btn-danger flex-1 hidden" id="googleSignOutBtn" type="button">Keluar Akun</button>
+          </div>
+          <div id="authNoticeText" class="muted hidden"></div>
+        </div>
+
+        <!-- ADMIN ONLY PANEL (hanya tampil untuk kangbas9411@gmail.com & tomyabdy@gmail.com) -->
+        <div class="card hidden" id="adminSettingsCard" style="background: rgba(19, 77, 50, 0.42);">
+          <div class="section-label">🛡 Pengaturan Khusus Admin</div>
+          <div class="muted" id="adminIdentityLabel">Akses penuh admin untuk mengedit/menghapus konten, QRIS, &amp; ON/OFF anggota.</div>
+
+          <div class="list-item">
+            <div class="toggle-row">
+              <div>
+                <div style="font-weight:700;">Mode Pro (Popup QRIS saat Unduh)</div>
+                <div class="muted">Kunci unduhan untuk user non-Pro selain 2 email admin.</div>
+              </div>
+              <input type="checkbox" class="switch" id="adminProGateSwitch" checked />
+            </div>
+
+            <div class="row-gap">
+              <label class="btn btn-emerald flex-1" style="cursor:pointer;">
+                📤 Unggah / Ganti QRIS
+                <input type="file" id="adminQrisUploadInput" accept="image/*" class="hidden" />
+              </label>
+              <button class="btn btn-danger" id="adminClearQrisBtn" type="button">Hapus QRIS</button>
+            </div>
+
+            <div id="adminQrisThumbWrap" class="qris-frame hidden">
+              <img id="adminQrisThumb" alt="Pratinjau QRIS" />
+            </div>
+
+            <button class="btn btn-soft" id="adminPreviewQrisBtn" type="button">👁 Pratinjau Popup QRIS &amp; Bukti Pembayaran</button>
+          </div>
+
+          <!-- Kelola Anggota ON / OFF & Pro -->
+          <div class="list-item">
+            <div style="font-weight:700;color:var(--primary);">👥 Kelola Anggota (ON / OFF &amp; Pro)</div>
+            <input type="email" id="adminMemberEmailInput" placeholder="Email Google anggota (contoh@gmail.com)" />
+            <div class="grid-2">
+              <input type="text" id="adminMemberNameInput" placeholder="Nama anggota" />
+              <input type="text" id="adminMemberNoteInput" placeholder="Catatan" />
+            </div>
+            <div class="row-between toggle-row">
+              <label class="muted">Aktifkan Pro <input type="checkbox" class="switch" id="adminMemberProInput" checked /></label>
+              <label class="muted">Akun ON <input type="checkbox" class="switch" id="adminMemberEnabledInput" checked /></label>
+            </div>
+            <button class="btn btn-primary" id="adminAddMemberBtn" type="button">+ Simpan / Tambah Anggota</button>
+            <div id="adminMembersListContainer" style="display:flex;flex-direction:column;gap:6px;"></div>
+          </div>
+
+          <!-- Edit & Hapus Konten Aplikasi -->
+          <div class="list-item">
+            <div style="font-weight:700;color:var(--primary);">⚙ Edit &amp; Hapus Konten Aplikasi</div>
+            <label class="field-label">Judul Bar Atas</label>
+            <input type="text" id="adminAppTitleInput" />
+            <label class="field-label">Subjudul Bar Atas (kosong = otomatis)</label>
+            <input type="text" id="adminAppSubtitleInput" />
+            <label class="field-label">Pengumuman Banner Studio</label>
+            <input type="text" id="adminAnnouncementInput" placeholder="Kosongkan untuk sembunyikan" />
+            <label class="field-label">Judul Popup Pro</label>
+            <input type="text" id="adminProBannerTitleInput" />
+            <label class="field-label">Teks Harga / Info Pro</label>
+            <input type="text" id="adminProPriceInput" />
+            <label class="field-label">Manfaat Pro</label>
+            <input type="text" id="adminProBenefitsInput" />
+            <label class="field-label">Judul Kartu QRIS</label>
+            <input type="text" id="adminQrisTitleInput" />
+
+            <label class="field-label">Preset Prompt Sejarah (Hapus / Tambah)</label>
+            <div class="row-gap">
+              <input type="text" id="adminNewPresetInput" placeholder="Tambah preset baru..." class="flex-1" />
+              <button class="btn btn-emerald" id="adminAddPresetBtn" type="button">+</button>
+            </div>
+            <div class="chips-row" id="adminPresetsEditableRow"></div>
+
+            <label class="field-label">Template Video Aktif</label>
+            <div id="adminTemplatesToggleContainer" style="display:flex;flex-direction:column;gap:5px;"></div>
+
+            <label class="field-label">Ikon Menu Cepat Aktif</label>
+            <div class="chips-row" id="adminQuickToolsToggleRow"></div>
+
+            <button class="btn btn-primary" id="adminSaveConfigBtn" type="button">✅ Simpan Semua Perubahan Admin</button>
+            <button class="btn btn-danger" id="adminResetConfigBtn" type="button">Reset Setelan Admin</button>
+          </div>
+        </div>
+
+        <!-- Mode Hemat -->
+        <div class="card">
+          <div class="toggle-row">
+            <div>
+              <div style="font-weight:700;">Mode Hemat / Lokal Otomatis</div>
+              <div class="muted">Merakit video &amp; suara langsung di perangkat tanpa kuota berbayar.</div>
+            </div>
+            <input type="checkbox" class="switch" id="economyModeSwitch" checked />
+          </div>
+        </div>
+
+        <!-- 1 Kolom API Key & Kredit Gabungan -->
+        <div class="card">
+          <div class="section-label">🔑 1 Kolom Kunci API (Semua Platform)</div>
+          <div class="banner info" style="display:flex;justify-content:space-between;align-items:center;">
+            <div>
+              <div style="font-size:10px;opacity:0.85;">JUMLAH SEMUA KREDIT GABUNGAN</div>
+              <div style="font-size:18px;font-weight:800;color:var(--primary);" id="settingsTotalCredits">0 Kredit</div>
+            </div>
+            <button class="btn btn-soft" id="settingsRefreshCreditsBtn" type="button">🔄 Cek</button>
+          </div>
+
+          <div class="chips-row" id="platformSelectChips"></div>
+          <textarea id="unifiedApiKeysInput" rows="3" placeholder="Tempel 1 atau banyak API Key dari semua platform (Kie.ai, VidoGrid, Runway, Luma, ElevenLabs, OpenAI)..."></textarea>
+          <button class="btn btn-emerald" id="addUnifiedKeysBtn" type="button">+ Masukkan Kunci &amp; Gabungkan Kredit</button>
+
+          <div id="savedKeysListContainer" style="display:flex;flex-direction:column;gap:6px;"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Slim Fixed Bottom Navigation Bar -->
+    <nav class="bottom-nav">
+      <div class="bottom-nav-inner">
+        <button class="nav-btn active" data-tab="video" type="button">
+          <span class="nav-icon-pill">🎬</span>
+          <span>Video</span>
+        </button>
+        <button class="nav-btn" data-tab="gallery" type="button">
+          <span class="nav-icon-pill">📚</span>
+          <span>Galeri</span>
+        </button>
+        <button class="nav-btn" data-tab="settings" type="button">
+          <span class="nav-icon-pill">⚙</span>
+          <span>Pengaturan</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <!-- QRIS Payment Popup Modal (No Phone Number Shown Anywhere) -->
+  <div class="modal-backdrop" id="qrisModal">
+    <div class="modal-card">
+      <div class="card-row-between">
         <div>
-          <label for="moodSelect">Musik Latar &amp; Nuansa GIF</label>
-          <select id="moodSelect">
-            <option value="Otomatis Cerita">Otomatis Sesuai Cerita</option>
-            <option value="Epik Heroik">Epik Heroik</option>
-            <option value="Sedih Haru">Sedih &amp; Haru</option>
-            <option value="Ceria Semangat">Ceria &amp; Senang</option>
-            <option value="Tegang Dramatis">Tegang Dramatis</option>
-            <option value="Tenang Damai">Tenang Damai</option>
-          </select>
+          <div style="font-size:15px;font-weight:800;color:var(--primary);" id="qrisModalTitle">Akses Pro KisahLayar</div>
+          <div class="small-meta hidden" id="qrisAdminPreviewTag">Pratinjau Popup QRIS (Admin)</div>
+        </div>
+        <button class="btn btn-soft" style="min-height:32px;padding:4px 10px;" id="qrisCloseBtn" type="button">✕</button>
+      </div>
+
+      <div class="banner info hidden" id="qrisTargetLabelBox"></div>
+
+      <div style="font-weight:700;" id="qrisPriceText">Aktivasi Pro untuk Mengunduh Video &amp; GIF</div>
+      <div class="muted" id="qrisBenefitsText">Unduh MP4/Video &amp; GIF tanpa batas, semua rasio layar, suara kustom, &amp; musik narasi.</div>
+
+      <div class="list-item" style="align-items:center;text-align:center;">
+        <div style="font-weight:700;color:var(--primary);" id="qrisCardHeading">Scan QRIS untuk Aktivasi Pro</div>
+        <div class="qris-frame hidden" id="qrisImageContainer">
+          <img id="qrisModalImage" alt="QRIS Pembayaran Pro" />
+        </div>
+        <div class="muted" id="qrisEmptyNotice">
+          Gambar QRIS belum diunggah admin. Silakan isi atau lampirkan bukti pembayaran di bawah untuk konfirmasi langsung ke admin.
         </div>
       </div>
 
-      <div class="actions">
-        <button class="btn-primary" id="copyPromptBtn">Salin Prompt Gemini</button>
-        <a class="btn-tonal" href="https://gemini.google.com/app" target="_blank" rel="noopener noreferrer">Buka Gemini</a>
+      <div class="list-item">
+        <div style="font-weight:700;color:var(--primary);">🧾 Kolom Bukti Pembayaran</div>
+        <div class="muted">Isi keterangan transfer atau lampirkan screenshot bukti pembayaran, lalu kirim langsung ke WhatsApp Admin.</div>
+        <textarea id="qrisProofNoteInput" rows="2" placeholder="Contoh: Budi - Rp50.000 - Jam 10:15"></textarea>
+
+        <div class="row-gap hidden" id="qrisProofImagePreviewRow">
+          <img id="qrisProofImageThumb" style="width:48px;height:48px;object-fit:cover;border-radius:8px;" alt="Bukti bayar" />
+          <span class="small-meta flex-1">Screenshot bukti terlampir</span>
+          <button class="btn btn-danger" style="min-height:30px;padding:4px 8px;" id="qrisRemoveProofImgBtn" type="button">Hapus</button>
+        </div>
+
+        <label class="btn btn-soft" style="cursor:pointer;">
+          📎 Lampirkan Screenshot Bukti
+          <input type="file" id="qrisProofFileInput" accept="image/*" class="hidden" />
+        </label>
+
+        <button class="btn btn-primary" id="qrisSendProofBtn" type="button">
+          📤 Kirim Bukti Pembayaran via WhatsApp
+        </button>
       </div>
-      <div class="toast" id="toastMsg"></div>
-      <pre id="promptOutput"></pre>
-    </section>
 
-    <section class="card">
-      <h2>PANDUAN DEPLOY CLOUDFLARE (BEBAS EROR)</h2>
-      <p class="muted">
-        Repositori ini adalah aplikasi Android Kotlin/Jetpack Compose (untuk merakit MP4, GIF, &amp; TTS langsung di HP Android) yang kini sudah dilengkapi target web statis siap deploy ke Cloudflare Pages maupun Cloudflare Workers:
-      </p>
-      <p class="muted">
-        • Build command: <code>npm run build</code><br />
-        • Build output directory: <code>dist</code><br />
-        • Workers deploy command: <code>npx wrangler deploy</code>
-      </p>
-    </section>
-  </main>
+      <button class="btn btn-emerald" id="qrisRetryDownloadBtn" type="button">
+        ✅ Sudah Diaktifkan Admin? Unduh Sekarang
+      </button>
+    </div>
+  </div>
 
-  <script>
-    const topicInput = document.getElementById("topicInput");
-    const ratioSelect = document.getElementById("ratioSelect");
-    const countInput = document.getElementById("countInput");
-    const outputSelect = document.getElementById("outputSelect");
-    const moodSelect = document.getElementById("moodSelect");
-    const previewFrame = document.getElementById("previewFrame");
-    const previewBadge = document.getElementById("previewBadge");
-    const previewCaption = document.getElementById("previewCaption");
-    const promptOutput = document.getElementById("promptOutput");
-    const statusLine = document.getElementById("statusLine");
-    const toastMsg = document.getElementById("toastMsg");
+  <div class="toast-bar" id="toastBar"></div>
 
-    function updateStudio() {
-      const topic = (topicInput.value || "Kisah Sejarah Nusantara").trim();
-      const ratio = ratioSelect.value;
-      const count = Math.min(25, Math.max(1, parseInt(countInput.value || "5", 10) || 5));
-      const modeText = outputSelect.value === "terpisah" ? `${count} Terpisah` : `Komplit (${count} Adegan)`;
-      const mood = moodSelect.value;
-
-      previewFrame.classList.toggle("portrait", ratio === "9:16");
-      previewBadge.textContent = `${ratio} • ${mood} • GIF Aktif`;
-      previewCaption.textContent = `${topic} — kisah sejarah penuh makna.`;
-      statusLine.textContent = `MP4 ${ratio} + GIF • ${modeText} • Cloudflare Ready`;
-
-      promptOutput.textContent =
-`Buatkan naskah dan ${count} adegan visual bersambung untuk kisah sejarah: "${topic}".
-- Rasio layar: ${ratio}
-- Mode output: ${modeText}
-- Suasana & musik latar: ${mood}
-- Format setiap adegan: Judul singkat, deskripsi visual sinematik untuk gambar/GIF, dan 1–2 kalimat narasi puitis Bahasa Indonesia.`;
-    }
-
-    document.getElementById("presetChips").addEventListener("click", (e) => {
-      const btn = e.target.closest(".chip");
-      if (!btn) return;
-      document.querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
-      btn.classList.add("active");
-      topicInput.value = btn.dataset.topic;
-      updateStudio();
-    });
-
-    [topicInput, ratioSelect, countInput, outputSelect, moodSelect].forEach((el) => {
-      el.addEventListener("input", updateStudio);
-      el.addEventListener("change", updateStudio);
-    });
-
-    document.getElementById("copyPromptBtn").addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(promptOutput.textContent);
-        toastMsg.textContent = "Prompt Gemini disalin! Siap ditempel di Gemini atau KisahLayar Android.";
-      } catch {
-        toastMsg.textContent = "Pilih dan salin teks prompt di bawah ini secara manual.";
-      }
-    });
-
-    updateStudio();
-  </script>
+  <script type="module" src="/app.js"></script>
 </body>
 </html>

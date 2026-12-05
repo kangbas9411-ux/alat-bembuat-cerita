@@ -34,6 +34,7 @@ const headersContent = `/*
   X-Content-Type-Options: nosniff
   X-Frame-Options: SAMEORIGIN
   Referrer-Policy: strict-origin-when-cross-origin
+  Cross-Origin-Opener-Policy: same-origin-allow-popups
 `;
 fs.writeFileSync(path.join(distDir, "_headers"), headersContent, "utf8");
 
