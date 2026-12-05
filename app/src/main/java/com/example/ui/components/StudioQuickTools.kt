@@ -127,6 +127,7 @@ fun StudioQuickIconToolbar(
     hasCustomVoiceSelected: Boolean,
     selectedAspectRatio: VideoAspectRatio = VideoAspectRatio.LANDSCAPE_16_9,
     selectedMusicMood: NarrationMusicMood = NarrationMusicMood.AUTO_CERITA,
+    disabledTools: Set<String> = emptySet(),
     onToolToggle: (StudioQuickTool) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -138,7 +139,7 @@ fun StudioQuickIconToolbar(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        StudioQuickTool.entries.forEach { tool ->
+        StudioQuickTool.entries.filterNot { it.name in disabledTools }.forEach { tool ->
             val isSelected = activeTool == tool
             val badgeText = when (tool) {
                 StudioQuickTool.VOICE -> if (hasCustomVoiceSelected) "Kustom" else null
@@ -1186,8 +1187,11 @@ fun StudioQuickGalleryPanel(
 fun StudioQuickTemplatePanel(
     selectedTemplate: VideoTemplate,
     isGenerating: Boolean,
+    disabledTemplateIds: Set<String> = emptySet(),
     onTemplateSelect: (VideoTemplate) -> Unit,
 ) {
+    val visibleTemplates = VideoTemplate.entries.filterNot { it.id in disabledTemplateIds }
+        .ifEmpty { VideoTemplate.entries }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = "Template Gaya Video",
@@ -1195,7 +1199,7 @@ fun StudioQuickTemplatePanel(
             color = MaterialTheme.colorScheme.onSurface,
         )
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(end = 4.dp)) {
-            items(VideoTemplate.entries) { template ->
+            items(visibleTemplates) { template ->
                 val isSelected = template == selectedTemplate
                 Card(
                     onClick = { if (!isGenerating) onTemplateSelect(template) },

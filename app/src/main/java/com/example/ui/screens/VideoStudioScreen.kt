@@ -92,6 +92,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.model.AppStudioConfig
 import com.example.model.BatchOutputMode
 import com.example.model.CaptionBoxStyleOption
 import com.example.model.CaptionFontOption
@@ -158,6 +159,9 @@ fun VideoStudioScreen(
     captionDragPosX: Float = localConfig.captionPosX,
     captionDragPosY: Float = localConfig.captionPosY,
     isRefreshingCredits: Boolean = false,
+    appStudioConfig: AppStudioConfig = AppStudioConfig(),
+    hasProAccess: Boolean = true,
+    isAccountDisabledByAdmin: Boolean = false,
     onRefreshCredits: () -> Unit = {},
     onOpenSettingsTab: () -> Unit = {},
     onPromptChange: (String) -> Unit,
@@ -305,20 +309,22 @@ fun VideoStudioScreen(
                             .padding(end = 8.dp),
                     ) {
                         Text(
-                            text = "Studio Video Sejarah",
+                            text = appStudioConfig.appTitle.ifBlank { "Studio Video Sejarah" },
                             style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.5.sp),
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        val defaultSubtitle = "MP4 ${selectedAspectRatio.id}" +
+                            (if (animateImagesAsGif) " + GIF" else "") +
+                            " • " +
+                            (if (selectedBatchMode == BatchOutputMode.SEPARATE_FIVE) "$safeVideoCount Terpisah" else "Komplit") +
+                            " • " +
+                            (if (localConfig.economyMode) "Hemat" else "API") +
+                            (if (!hasProAccess) " • PRO" else "")
                         Text(
-                            text = "MP4 ${selectedAspectRatio.id}" +
-                                (if (animateImagesAsGif) " + GIF" else "") +
-                                " • " +
-                                (if (selectedBatchMode == BatchOutputMode.SEPARATE_FIVE) "$safeVideoCount Terpisah" else "Komplit") +
-                                " • " +
-                                (if (localConfig.economyMode) "Hemat" else "API"),
+                            text = appStudioConfig.appSubtitle.ifBlank { defaultSubtitle },
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                             color = MaterialTheme.colorScheme.secondary,
                             maxLines = 1,
@@ -328,7 +334,7 @@ fun VideoStudioScreen(
 
                     Button(
                         onClick = onGenerateClick,
-                        enabled = !isGenerating,
+                        enabled = !isGenerating && !isAccountDisabledByAdmin,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -385,6 +391,33 @@ fun VideoStudioScreen(
                 modifier = Modifier.widthIn(max = 780.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+            if (isAccountDisabledByAdmin) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "Akun Anda sedang dinonaktifkan sementara oleh Admin. Hubungi admin untuk mengaktifkan kembali.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+            } else if (appStudioConfig.announcementText.isNotBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = appStudioConfig.announcementText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+            }
 
             // 1. KOTAK PERTINJAUAN VIDEO + ICON MENU CEPAT DI BAWAH PERTINJAUAN
             Card(
@@ -643,6 +676,7 @@ fun VideoStudioScreen(
                         hasCustomVoiceSelected = selectedCustomVoice != null,
                         selectedAspectRatio = selectedAspectRatio,
                         selectedMusicMood = selectedMusicMood,
+                        disabledTools = appStudioConfig.disabledQuickTools.toSet(),
                         onToolToggle = { tapped ->
                             activeQuickTool = if (activeQuickTool == tapped) null else tapped
                         },
@@ -754,6 +788,7 @@ fun VideoStudioScreen(
                                             StudioQuickTemplatePanel(
                                                 selectedTemplate = selectedTemplate,
                                                 isGenerating = isGenerating,
+                                                disabledTemplateIds = appStudioConfig.disabledTemplateIds.toSet(),
                                                 onTemplateSelect = onTemplateSelect,
                                             )
                                         }
@@ -1232,13 +1267,15 @@ fun VideoStudioScreen(
                         }
                     }
 
+                    val promptPresets = appStudioConfig.effectivePromptSuggestions()
+                        .ifEmpty { HISTORICAL_PROMPT_SUGGESTIONS }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        HISTORICAL_PROMPT_SUGGESTIONS.forEach { idea ->
+                        promptPresets.forEach { idea ->
                             AssistChip(
                                 onClick = { if (!isGenerating) onPromptChange(idea) },
                                 label = { Text(text = idea, style = MaterialTheme.typography.labelMedium) },

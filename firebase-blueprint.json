@@ -179,6 +179,70 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AppStudioConfig": {
+      "title": "AppStudioConfig",
+      "description": "Global Pro paywall, QRIS config, customizable titles, prompt presets, and disabled feature/template toggles managed exclusively by super-admins.",
+      "type": "object",
+      "properties": {
+        "proGateEnabled": { "type": "boolean" },
+        "appTitle": { "type": "string" },
+        "appSubtitle": { "type": "string" },
+        "announcementText": { "type": "string" },
+        "proBannerTitle": { "type": "string" },
+        "proPriceLabel": { "type": "string" },
+        "proBenefitsText": { "type": "string" },
+        "qrisTitle": { "type": "string" },
+        "qrisImageBase64": { "type": "string" },
+        "promptSuggestions": { "type": "array" },
+        "disabledTemplateIds": { "type": "array" },
+        "disabledQuickTools": { "type": "array" },
+        "updatedByEmail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "proGateEnabled",
+        "appTitle",
+        "appSubtitle",
+        "announcementText",
+        "proBannerTitle",
+        "proPriceLabel",
+        "proBenefitsText",
+        "qrisTitle",
+        "qrisImageBase64",
+        "promptSuggestions",
+        "disabledTemplateIds",
+        "disabledQuickTools",
+        "updatedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MemberAccessRecord": {
+      "title": "MemberAccessRecord",
+      "description": "Per-member Pro activation and account On/Off access state controlled by super-admins.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "proActive": { "type": "boolean" },
+        "accountEnabled": { "type": "boolean" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "email",
+        "displayName",
+        "proActive",
+        "accountEnabled",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -189,6 +253,14 @@
     "/users/{userId}/settings/{settingId}": {
       "schema": { "$ref": "#/entities/UserPreferences" },
       "description": "User-scoped studio preferences."
+    },
+    "/app_config/{configId}": {
+      "schema": { "$ref": "#/entities/AppStudioConfig" },
+      "description": "Global studio config, QRIS popup assets, and Pro gate state controlled by super-admins."
+    },
+    "/members/{memberId}": {
+      "schema": { "$ref": "#/entities/MemberAccessRecord" },
+      "description": "Member Pro status and ON/OFF access registry."
     }
   }
 }

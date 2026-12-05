@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -75,14 +76,18 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.model.AppStudioConfig
 import com.example.model.CaptionFontOption
 import com.example.model.CaptionPositionOption
 import com.example.model.IntegratedPlatform
 import com.example.model.LocalApiConfig
+import com.example.model.MemberAccessRecord
 import com.example.model.TtsProviderOption
 import com.example.model.VidoGridModelOption
+import com.example.model.VideoProject
 import com.example.model.VideoProviderOption
 import com.example.model.VideoTemplate
+import com.example.ui.components.AdminSettingsSection
 import com.google.firebase.auth.FirebaseUser
 import java.util.Locale
 
@@ -92,6 +97,22 @@ fun SettingsScreen(
     user: FirebaseUser?,
     currentConfig: LocalApiConfig,
     isRefreshingCredits: Boolean = false,
+    isSuperAdmin: Boolean = false,
+    hasProAccess: Boolean = false,
+    isAccountDisabledByAdmin: Boolean = false,
+    appStudioConfig: AppStudioConfig = AppStudioConfig(),
+    adminMembers: List<MemberAccessRecord> = emptyList(),
+    adminProjects: List<VideoProject> = emptyList(),
+    onSaveAdminAppConfig: (AppStudioConfig) -> Unit = {},
+    onUploadAdminQrisImage: (Uri) -> Unit = {},
+    onClearAdminQrisImage: () -> Unit = {},
+    onPreviewQrisPopup: () -> Unit = {},
+    onAdminAddOrUpdateMember: (String, String, Boolean, Boolean, String) -> Unit = { _, _, _, _, _ -> },
+    onAdminToggleMemberPro: (MemberAccessRecord) -> Unit = {},
+    onAdminToggleMemberEnabled: (MemberAccessRecord) -> Unit = {},
+    onAdminDeleteMember: (MemberAccessRecord) -> Unit = {},
+    onAdminDeleteVideoProject: (VideoProject) -> Unit = {},
+    onAdminResetAppConfig: () -> Unit = {},
     onAddUnifiedApiKeys: (rawInput: String, platformOverride: IntegratedPlatform?, manualCredits: Double?, customEndpoint: String) -> Unit = { _, _, _, _ -> },
     onAddCreditKey: (label: String, provider: VideoProviderOption, apiKey: String, manualCredits: Double, endpoint: String) -> Unit = { _, _, _, _, _ -> },
     onToggleCreditKey: (String) -> Unit = {},
@@ -231,6 +252,32 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        val statusBadgeText = when {
+                            isSuperAdmin -> "ADMIN PRO"
+                            isAccountDisabledByAdmin -> "NONAKTIF"
+                            hasProAccess -> "PRO AKTIF"
+                            else -> "PRO TERKUNCI"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = when {
+                                isAccountDisabledByAdmin -> MaterialTheme.colorScheme.errorContainer
+                                isSuperAdmin || hasProAccess -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.secondaryContainer
+                            },
+                        ) {
+                            Text(
+                                text = statusBadgeText,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = when {
+                                    isAccountDisabledByAdmin -> MaterialTheme.colorScheme.error
+                                    isSuperAdmin || hasProAccess -> MaterialTheme.colorScheme.onPrimary
+                                    else -> MaterialTheme.colorScheme.onSecondaryContainer
+                                },
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
                     }
 
                     FilledTonalButton(
@@ -258,6 +305,25 @@ fun SettingsScreen(
                         )
                     }
                 }
+            }
+
+            if (isSuperAdmin) {
+                AdminSettingsSection(
+                    adminEmail = user?.email.orEmpty(),
+                    appConfig = appStudioConfig,
+                    members = adminMembers,
+                    projects = adminProjects,
+                    onSaveAppConfig = onSaveAdminAppConfig,
+                    onUploadQrisImage = onUploadAdminQrisImage,
+                    onClearQrisImage = onClearAdminQrisImage,
+                    onPreviewQrisPopup = onPreviewQrisPopup,
+                    onAddOrUpdateMember = onAdminAddOrUpdateMember,
+                    onToggleMemberPro = onAdminToggleMemberPro,
+                    onToggleMemberEnabled = onAdminToggleMemberEnabled,
+                    onDeleteMember = onAdminDeleteMember,
+                    onDeleteVideoProject = onAdminDeleteVideoProject,
+                    onResetAppConfig = onAdminResetAppConfig,
+                )
             }
 
             // 2. Mode Hemat / Gratis + Fallback Otomatis

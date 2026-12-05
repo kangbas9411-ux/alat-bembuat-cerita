@@ -46,8 +46,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,6 +74,7 @@ import com.example.data.VideoFileStorage
 import com.example.data.VideoProjectRepository
 import com.example.firebase.configureAppCheck
 import com.example.render.Mp4VideoAssembler
+import com.example.ui.components.QrisPaymentDialog
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.GalleryScreen
 import com.example.ui.screens.SettingsScreen
@@ -79,6 +82,7 @@ import com.example.ui.screens.VideoStudioScreen
 import com.example.ui.theme.KisahLayarTheme
 import com.example.viewmodel.StudioTab
 import com.example.viewmodel.StudioViewModel
+import com.example.viewmodel.UiState
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -200,6 +204,8 @@ private fun MainStudioScaffold(
                     ttsAdapter = ModularNarrationTtsAdapter(app),
                     videoVisualAdapter = ModularVideoVisualAdapter(),
                     mp4Assembler = Mp4VideoAssembler(app),
+                    currentUserEmail = user.email.orEmpty(),
+                    currentUserDisplayName = user.displayName.orEmpty(),
                 )
             }
         }
@@ -228,7 +234,13 @@ private fun MainStudioScaffold(
     val statusBanner by studioViewModel.statusBanner.collectAsStateWithLifecycle()
     val isRefreshingCredits by studioViewModel.isRefreshingCredits.collectAsStateWithLifecycle()
     val isProcessingMedia by studioViewModel.isProcessingMedia.collectAsStateWithLifecycle()
+    val appStudioConfig by studioViewModel.appStudioConfig.collectAsStateWithLifecycle()
+    val hasProAccess by studioViewModel.hasProAccess.collectAsStateWithLifecycle()
+    val isAccountDisabledByAdmin by studioViewModel.isAccountDisabledByAdmin.collectAsStateWithLifecycle()
+    val adminMembers by studioViewModel.adminMembersList.collectAsStateWithLifecycle()
+    val pendingQrisDownload by studioViewModel.pendingQrisDownload.collectAsStateWithLifecycle()
     val pendingSharedUris by pendingSharedUrisFlow.collectAsStateWithLifecycle()
+    var showAdminQrisPreview by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -381,6 +393,9 @@ private fun MainStudioScaffold(
                         captionDragPosX = captionDragPosition.first,
                         captionDragPosY = captionDragPosition.second,
                         isRefreshingCredits = isRefreshingCredits,
+                        appStudioConfig = appStudioConfig,
+                        hasProAccess = hasProAccess,
+                        isAccountDisabledByAdmin = isAccountDisabledByAdmin,
                         onRefreshCredits = studioViewModel::refreshAllCreditBalances,
                         onOpenSettingsTab = { studioViewModel.selectTab(StudioTab.SETTINGS) },
                         onPromptChange = studioViewModel::updatePromptInput,
@@ -510,6 +525,22 @@ private fun MainStudioScaffold(
                         user = user,
                         currentConfig = localConfig,
                         isRefreshingCredits = isRefreshingCredits,
+                        isSuperAdmin = studioViewModel.isSuperAdmin,
+                        hasProAccess = hasProAccess,
+                        isAccountDisabledByAdmin = isAccountDisabledByAdmin,
+                        appStudioConfig = appStudioConfig,
+                        adminMembers = adminMembers,
+                        adminProjects = (videosState as? UiState.Success)?.data.orEmpty(),
+                        onSaveAdminAppConfig = studioViewModel::saveAdminAppConfig,
+                        onUploadAdminQrisImage = studioViewModel::uploadAdminQrisImage,
+                        onClearAdminQrisImage = studioViewModel::clearAdminQrisImage,
+                        onPreviewQrisPopup = { showAdminQrisPreview = true },
+                        onAdminAddOrUpdateMember = studioViewModel::addOrUpdateAdminMember,
+                        onAdminToggleMemberPro = studioViewModel::toggleAdminMemberPro,
+                        onAdminToggleMemberEnabled = studioViewModel::toggleAdminMemberEnabled,
+                        onAdminDeleteMember = studioViewModel::deleteAdminMember,
+                        onAdminDeleteVideoProject = studioViewModel::deleteProject,
+                        onAdminResetAppConfig = studioViewModel::resetAdminAppConfig,
                         onAddUnifiedApiKeys = studioViewModel::addUnifiedApiKeys,
                         onAddCreditKey = studioViewModel::addCreditKey,
                         onToggleCreditKey = studioViewModel::toggleCreditKeyActive,
@@ -531,5 +562,43 @@ private fun MainStudioScaffold(
                 }
             }
         }
+    }
+
+    val activeQrisTarget = pendingQrisDownload
+    if (activeQrisTarget != null || showAdminQrisPreview) {
+        QrisPaymentDialog(
+            appConfig = appStudioConfig,
+            targetLabel = activeQrisTarget?.label.orEmpty(),
+            isAdminPreview = activeQrisTarget == null && showAdminQrisPreview,
+            onSendPaymentProof = { proofNote, proofImageUri ->
+                scope.launch {
+                    val intents = studioViewModel.preparePaymentProofWhatsAppIntents(
+                        context = context,
+                        proofNote = proofNote,
+                        proofImageUri = proofImageUri,
+                    )
+                    var launched = false
+                    for (waIntent in intents) {
+                        val ok = runCatching {
+                            context.startActivity(waIntent)
+                        }.isSuccess
+                        if (ok) {
+                            launched = true
+                            break
+                        }
+                    }
+                    if (!launched) {
+                        snackbarHostState.showSnackbar(
+                            "Tidak dapat membuka WhatsApp di perangkat ini. Pastikan WhatsApp terpasang."
+                        )
+                    }
+                }
+            },
+            onRetryDownload = studioViewModel::retryPendingDownloadAfterActivation,
+            onDismiss = {
+                showAdminQrisPreview = false
+                studioViewModel.dismissQrisPopup()
+            },
+        )
     }
 }

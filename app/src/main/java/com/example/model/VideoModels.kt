@@ -1096,3 +1096,172 @@ data class ImportedSceneMedia(
     val matchedSceneIndex: Int? = null,
     val matchedSceneReason: String? = null,
 )
+
+object AdminConfig {
+    val SUPER_ADMIN_EMAILS: Set<String> = setOf(
+        "kangbas9411@gmail.com",
+        "tomyabdy@gmail.com",
+    )
+
+    val DEFAULT_PROMPT_SUGGESTIONS: List<String> = listOf(
+        "Malin Kundang",
+        "Sumpah Palapa Gajah Mada",
+        "Legenda Roro Jonggrang",
+        "Perang Diponegoro 1825",
+        "Kerajaan Sriwijaya Maritim",
+    )
+
+    fun normalizeEmail(email: String?): String = email.orEmpty().trim().lowercase()
+
+    fun isSuperAdminEmail(email: String?): Boolean =
+        normalizeEmail(email) in SUPER_ADMIN_EMAILS
+
+    fun inviteDocIdForEmail(email: String): String {
+        val norm = normalizeEmail(email)
+        val safe = norm.replace(Regex("[^a-z0-9]"), "_").take(90).ifBlank { "user" }
+        val hash = norm.hashCode().toUInt().toString(16)
+        return "invite_${safe}_$hash"
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class MemberAccessRecord(
+    @DocumentId
+    val id: String = "",
+    val userId: String = "",
+    val email: String = "",
+    val displayName: String = "",
+    val proActive: Boolean = false,
+    val accountEnabled: Boolean = true,
+    val note: String = "",
+    @ServerTimestamp
+    val createdAt: Timestamp? = null,
+    @ServerTimestamp
+    val updatedAt: Timestamp? = null,
+) {
+    fun toSelfCreatePayload(uid: String, normalizedEmail: String, safeDisplayName: String): Map<String, Any> = mapOf(
+        "userId" to uid,
+        "email" to normalizedEmail.take(160),
+        "displayName" to safeDisplayName.take(120),
+        "proActive" to false,
+        "accountEnabled" to true,
+        "note" to "",
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+    )
+
+    fun toSelfUpdatePayload(safeDisplayName: String): Map<String, Any> = mapOf(
+        "displayName" to safeDisplayName.take(120),
+        "updatedAt" to FieldValue.serverTimestamp(),
+    )
+
+    fun toAdminCreatePayload(): Map<String, Any> {
+        val normEmail = AdminConfig.normalizeEmail(email).take(160)
+        val safeEnabled = if (AdminConfig.isSuperAdminEmail(normEmail)) true else accountEnabled
+        val safePro = if (AdminConfig.isSuperAdminEmail(normEmail)) true else proActive
+        return mapOf(
+            "userId" to userId.take(128),
+            "email" to normEmail,
+            "displayName" to displayName.take(120),
+            "proActive" to safePro,
+            "accountEnabled" to safeEnabled,
+            "note" to note.take(300),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+    }
+
+    fun toAdminUpdatePayload(): Map<String, Any> {
+        val normEmail = AdminConfig.normalizeEmail(email).take(160)
+        val safeEnabled = if (AdminConfig.isSuperAdminEmail(normEmail)) true else accountEnabled
+        val safePro = if (AdminConfig.isSuperAdminEmail(normEmail)) true else proActive
+        return mapOf(
+            "userId" to userId.take(128),
+            "email" to normEmail,
+            "displayName" to displayName.take(120),
+            "proActive" to safePro,
+            "accountEnabled" to safeEnabled,
+            "note" to note.take(300),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AppStudioConfig(
+    @DocumentId
+    val id: String = "studio",
+    val proGateEnabled: Boolean = true,
+    val appTitle: String = "Studio Video Sejarah",
+    val appSubtitle: String = "",
+    val announcementText: String = "",
+    val proBannerTitle: String = "Akses Pro KisahLayar",
+    val proPriceLabel: String = "Aktivasi Pro untuk Mengunduh Video & GIF",
+    val proBenefitsText: String = "Unduh MP4 & GIF tanpa batas, semua rasio layar, suara kustom, & musik narasi.",
+    val qrisTitle: String = "Scan QRIS untuk Aktivasi Pro",
+    val qrisImageBase64: String = "",
+    val promptSuggestions: List<String> = AdminConfig.DEFAULT_PROMPT_SUGGESTIONS,
+    val disabledTemplateIds: List<String> = emptyList(),
+    val disabledQuickTools: List<String> = emptyList(),
+    val updatedByEmail: String = "",
+    @ServerTimestamp
+    val createdAt: Timestamp? = null,
+    @ServerTimestamp
+    val updatedAt: Timestamp? = null,
+) {
+    fun effectivePromptSuggestions(): List<String> =
+        promptSuggestions.map { it.trim() }.filter { it.isNotBlank() }
+
+    fun toCreatePayload(adminEmail: String): Map<String, Any> = mapOf(
+        "proGateEnabled" to proGateEnabled,
+        "appTitle" to appTitle.trim().ifBlank { "Studio Video Sejarah" }.take(80),
+        "appSubtitle" to appSubtitle.trim().take(160),
+        "announcementText" to announcementText.trim().take(300),
+        "proBannerTitle" to proBannerTitle.trim().ifBlank { "Akses Pro KisahLayar" }.take(80),
+        "proPriceLabel" to proPriceLabel.trim().ifBlank { "Aktivasi Pro untuk Mengunduh Video & GIF" }.take(120),
+        "proBenefitsText" to proBenefitsText.trim().take(300),
+        "qrisTitle" to qrisTitle.trim().ifBlank { "Scan QRIS untuk Aktivasi Pro" }.take(100),
+        "qrisImageBase64" to qrisImageBase64.take(450_000),
+        "promptSuggestions" to promptSuggestions.map { it.trim().take(120) }.filter { it.isNotBlank() }.take(30),
+        "disabledTemplateIds" to disabledTemplateIds.map { it.trim().take(40) }.filter { it.isNotBlank() }.distinct().take(10),
+        "disabledQuickTools" to disabledQuickTools.map { it.trim().take(40) }.filter { it.isNotBlank() }.distinct().take(15),
+        "updatedByEmail" to AdminConfig.normalizeEmail(adminEmail).take(160),
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+    )
+
+    fun toUpdatePayload(adminEmail: String): Map<String, Any> = mapOf(
+        "proGateEnabled" to proGateEnabled,
+        "appTitle" to appTitle.trim().ifBlank { "Studio Video Sejarah" }.take(80),
+        "appSubtitle" to appSubtitle.trim().take(160),
+        "announcementText" to announcementText.trim().take(300),
+        "proBannerTitle" to proBannerTitle.trim().ifBlank { "Akses Pro KisahLayar" }.take(80),
+        "proPriceLabel" to proPriceLabel.trim().ifBlank { "Aktivasi Pro untuk Mengunduh Video & GIF" }.take(120),
+        "proBenefitsText" to proBenefitsText.trim().take(300),
+        "qrisTitle" to qrisTitle.trim().ifBlank { "Scan QRIS untuk Aktivasi Pro" }.take(100),
+        "qrisImageBase64" to qrisImageBase64.take(450_000),
+        "promptSuggestions" to promptSuggestions.map { it.trim().take(120) }.filter { it.isNotBlank() }.take(30),
+        "disabledTemplateIds" to disabledTemplateIds.map { it.trim().take(40) }.filter { it.isNotBlank() }.distinct().take(10),
+        "disabledQuickTools" to disabledQuickTools.map { it.trim().take(40) }.filter { it.isNotBlank() }.distinct().take(15),
+        "updatedByEmail" to AdminConfig.normalizeEmail(adminEmail).take(160),
+        "updatedAt" to FieldValue.serverTimestamp(),
+    )
+}
+
+sealed interface ProDownloadTarget {
+    val label: String
+
+    data class SingleMp4(val project: VideoProject) : ProDownloadTarget {
+        override val label: String get() = "Video MP4: ${project.title}"
+    }
+
+    data class SingleGif(val project: VideoProject) : ProDownloadTarget {
+        override val label: String get() = "Animasi GIF: ${project.title}"
+    }
+
+    data class BatchMp4(val projects: List<VideoProject>) : ProDownloadTarget {
+        override val label: String get() = "Paket ${projects.size} Video MP4"
+    }
+}

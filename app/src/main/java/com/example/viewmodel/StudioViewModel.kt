@@ -1,5 +1,6 @@
 package com.example.viewmodel
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -15,7 +16,10 @@ import com.example.api.video.VideoVisualGeneratorAdapter
 import com.example.data.SettingsDataStore
 import com.example.data.VideoFileStorage
 import com.example.data.VideoProjectRepository
+import com.example.data.WhatsAppProofRouter
+import com.example.model.AdminConfig
 import com.example.model.ApiKeyCreditEntry
+import com.example.model.AppStudioConfig
 import com.example.model.BatchOutputMode
 import com.example.model.CaptionBoxStyleOption
 import com.example.model.CaptionFontOption
@@ -27,8 +31,10 @@ import com.example.model.HistoricalScene
 import com.example.model.ImportedSceneMedia
 import com.example.model.IntegratedPlatform
 import com.example.model.LocalApiConfig
+import com.example.model.MemberAccessRecord
 import com.example.model.NarrationMusicMood
 import com.example.model.NarrationVoiceOption
+import com.example.model.ProDownloadTarget
 import com.example.model.PromptAssistState
 import com.example.model.RenderProgress
 import com.example.model.SubtitleCue
@@ -87,7 +93,67 @@ class StudioViewModel(
     private val videoVisualAdapter: VideoVisualGeneratorAdapter,
     private val mp4Assembler: Mp4VideoAssembler,
     private val smartCollageProcessor: SmartCollageProcessor = SmartCollageProcessor(),
+    private val currentUserEmail: String = "",
+    private val currentUserDisplayName: String = "",
 ) : ViewModel() {
+
+    val isSuperAdmin: Boolean = AdminConfig.isSuperAdminEmail(currentUserEmail)
+
+    val appStudioConfig: StateFlow<AppStudioConfig> = repository.observeAppConfig()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = AppStudioConfig(),
+        )
+
+    private val currentMemberRecords: StateFlow<List<MemberAccessRecord>> =
+        repository.observeCurrentMemberRecords(currentUserId, currentUserEmail)
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = emptyList(),
+            )
+
+    val isAccountDisabledByAdmin: StateFlow<Boolean> = currentMemberRecords
+        .map { records -> resolveIsAccountDisabled(currentUserEmail, records) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = false,
+        )
+
+    val hasProAccess: StateFlow<Boolean> = combine(appStudioConfig, currentMemberRecords) { cfg, records ->
+        resolveHasProAccess(currentUserEmail, cfg, records)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = isSuperAdmin,
+    )
+
+    val adminMembersList: StateFlow<List<MemberAccessRecord>> =
+        if (isSuperAdmin) {
+            repository.observeAllMembersForAdmin()
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(5000L),
+                    initialValue = emptyList(),
+                )
+        } else {
+            MutableStateFlow<List<MemberAccessRecord>>(emptyList()).asStateFlow()
+        }
+
+    private val _pendingQrisDownload = MutableStateFlow<ProDownloadTarget?>(null)
+    val pendingQrisDownload: StateFlow<ProDownloadTarget?> = _pendingQrisDownload.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            repository.ensureCurrentMemberRegistered(
+                userId = currentUserId,
+                email = currentUserEmail,
+                displayName = currentUserDisplayName,
+            )
+        }
+    }
 
     val videosState: StateFlow<UiState<List<VideoProject>>> = repository.observeVideos(currentUserId)
         .map<List<VideoProject>, UiState<List<VideoProject>>> { projects ->
@@ -782,6 +848,18 @@ class StudioViewModel(
     }
 
     fun downloadProjectGif(project: VideoProject) {
+        if (isAccountDisabledByAdmin.value) {
+            _statusBanner.value = "Akses akun Anda sedang dinonaktifkan oleh admin."
+            return
+        }
+        if (!hasProAccess.value) {
+            _pendingQrisDownload.value = ProDownloadTarget.SingleGif(project)
+            return
+        }
+        executeDownloadGif(project)
+    }
+
+    private fun executeDownloadGif(project: VideoProject) {
         viewModelScope.launch {
             val res = fileStorage.exportGifToDeviceGallery(project.localFileName, project.title)
             _statusBanner.value = res.fold(
@@ -795,6 +873,10 @@ class StudioViewModel(
         fileStorage.buildGifShareIntent(project.localFileName, project.title)
 
     fun generateHistoricalVideo() {
+        if (isAccountDisabledByAdmin.value) {
+            _statusBanner.value = "Akses akun Anda sedang dinonaktifkan oleh admin."
+            return
+        }
         val rawPrompt = _promptInput.value.trim()
         if (rawPrompt.isBlank()) {
             _statusBanner.value = "Masukkan tema atau prompt sejarah terlebih dahulu (contoh: Malin Kundang)."
@@ -1409,6 +1491,18 @@ class StudioViewModel(
     }
 
     fun downloadProjectMp4(project: VideoProject) {
+        if (isAccountDisabledByAdmin.value) {
+            _statusBanner.value = "Akses akun Anda sedang dinonaktifkan oleh admin."
+            return
+        }
+        if (!hasProAccess.value) {
+            _pendingQrisDownload.value = ProDownloadTarget.SingleMp4(project)
+            return
+        }
+        executeDownloadMp4(project)
+    }
+
+    private fun executeDownloadMp4(project: VideoProject) {
         viewModelScope.launch {
             val res = fileStorage.exportToDeviceGallery(project.localFileName, project.title)
             _statusBanner.value = res.fold(
@@ -1421,6 +1515,18 @@ class StudioViewModel(
     fun downloadAllBatchProjects() {
         val list = _lastGeneratedBatch.value
         if (list.isEmpty()) return
+        if (isAccountDisabledByAdmin.value) {
+            _statusBanner.value = "Akses akun Anda sedang dinonaktifkan oleh admin."
+            return
+        }
+        if (!hasProAccess.value) {
+            _pendingQrisDownload.value = ProDownloadTarget.BatchMp4(list)
+            return
+        }
+        executeDownloadBatchMp4(list)
+    }
+
+    private fun executeDownloadBatchMp4(list: List<VideoProject>) {
         viewModelScope.launch {
             var successCount = 0
             list.forEach { proj ->
@@ -1432,6 +1538,184 @@ class StudioViewModel(
             } else {
                 "$successCount dari ${list.size} video berhasil diunduh ke Galeri."
             }
+        }
+    }
+
+    fun dismissQrisPopup() {
+        _pendingQrisDownload.value = null
+    }
+
+    fun retryPendingDownloadAfterActivation() {
+        val target = _pendingQrisDownload.value ?: return
+        if (isAccountDisabledByAdmin.value) {
+            _statusBanner.value = "Akses akun Anda sedang dinonaktifkan oleh admin."
+            return
+        }
+        if (!hasProAccess.value) {
+            _statusBanner.value = "Status Pro belum aktif. Kirim bukti pembayaran terlebih dahulu lalu tunggu konfirmasi admin."
+            return
+        }
+        _pendingQrisDownload.value = null
+        when (target) {
+            is ProDownloadTarget.SingleMp4 -> executeDownloadMp4(target.project)
+            is ProDownloadTarget.SingleGif -> executeDownloadGif(target.project)
+            is ProDownloadTarget.BatchMp4 -> executeDownloadBatchMp4(target.projects)
+        }
+    }
+
+    suspend fun preparePaymentProofWhatsAppIntents(
+        context: Context,
+        proofNote: String,
+        proofImageUri: Uri?,
+    ): List<Intent> {
+        val targetLabel = _pendingQrisDownload.value?.label.orEmpty()
+        val stagedFile = proofImageUri?.let { fileStorage.stagePaymentProofImage(it) }
+        val message = WhatsAppProofRouter.buildProofMessageText(
+            userEmail = currentUserEmail,
+            userName = currentUserDisplayName,
+            downloadTargetLabel = targetLabel,
+            proofNote = proofNote,
+        )
+        return WhatsAppProofRouter.buildWhatsAppLaunchIntents(
+            context = context,
+            message = message,
+            stagedProofImage = stagedFile,
+        )
+    }
+
+    fun saveAdminAppConfig(updatedConfig: AppStudioConfig) {
+        if (!isSuperAdmin) return
+        viewModelScope.launch {
+            val res = repository.saveAppConfig(updatedConfig)
+            _statusBanner.value = res.fold(
+                onSuccess = { "Pengaturan aplikasi admin berhasil disimpan & diterapkan ke semua pengguna." },
+                onFailure = { err -> "Gagal menyimpan konfigurasi admin: ${err.message}" },
+            )
+        }
+    }
+
+    fun uploadAdminQrisImage(uri: Uri) {
+        if (!isSuperAdmin) return
+        viewModelScope.launch {
+            val encoded = fileStorage.encodeQrisImageToBase64(uri)
+            if (encoded.isNullOrBlank()) {
+                _statusBanner.value = "Gagal memproses gambar QRIS (pastikan format gambar valid dan tidak terlalu besar)."
+                return@launch
+            }
+            val updated = appStudioConfig.value.copy(qrisImageBase64 = encoded)
+            val res = repository.saveAppConfig(updated)
+            _statusBanner.value = res.fold(
+                onSuccess = { "Gambar QRIS berhasil diunggah dan aktif di popup pembayaran." },
+                onFailure = { err -> "Gagal mengunggah QRIS: ${err.message}" },
+            )
+        }
+    }
+
+    fun clearAdminQrisImage() {
+        if (!isSuperAdmin) return
+        viewModelScope.launch {
+            val updated = appStudioConfig.value.copy(qrisImageBase64 = "")
+            val res = repository.saveAppConfig(updated)
+            _statusBanner.value = res.fold(
+                onSuccess = { "Gambar QRIS dihapus." },
+                onFailure = { err -> "Gagal menghapus QRIS: ${err.message}" },
+            )
+        }
+    }
+
+    fun resetAdminAppConfig() {
+        if (!isSuperAdmin) return
+        viewModelScope.launch {
+            val res = repository.resetAppConfig()
+            _statusBanner.value = res.fold(
+                onSuccess = { "Konfigurasi aplikasi dikembalikan ke setelan awal." },
+                onFailure = { err -> "Gagal mereset konfigurasi: ${err.message}" },
+            )
+        }
+    }
+
+    fun addOrUpdateAdminMember(
+        email: String,
+        displayName: String,
+        proActive: Boolean,
+        accountEnabled: Boolean,
+        note: String,
+    ) {
+        if (!isSuperAdmin) return
+        val norm = AdminConfig.normalizeEmail(email)
+        if (!norm.contains("@") || norm.length < 4) {
+            _statusBanner.value = "Masukkan alamat email anggota yang valid."
+            return
+        }
+        viewModelScope.launch {
+            val existing = adminMembersList.value.firstOrNull {
+                AdminConfig.normalizeEmail(it.email) == norm
+            }
+            val record = (existing ?: MemberAccessRecord(email = norm)).copy(
+                email = norm,
+                displayName = displayName.trim().ifBlank { existing?.displayName ?: norm.substringBefore('@') },
+                proActive = if (AdminConfig.isSuperAdminEmail(norm)) true else proActive,
+                accountEnabled = if (AdminConfig.isSuperAdminEmail(norm)) true else accountEnabled,
+                note = note.trim(),
+            )
+            val res = repository.adminUpsertMember(record)
+            _statusBanner.value = res.fold(
+                onSuccess = { "Data anggota $norm disimpan." },
+                onFailure = { err -> "Gagal menyimpan anggota: ${err.message}" },
+            )
+        }
+    }
+
+    fun toggleAdminMemberPro(member: MemberAccessRecord) {
+        if (!isSuperAdmin) return
+        if (AdminConfig.isSuperAdminEmail(member.email)) {
+            _statusBanner.value = "Akun admin utama selalu memiliki akses Pro."
+            return
+        }
+        viewModelScope.launch {
+            val updated = member.copy(proActive = !member.proActive)
+            val res = repository.adminUpsertMember(updated)
+            _statusBanner.value = res.fold(
+                onSuccess = {
+                    val status = if (updated.proActive) "PRO AKTIF" else "GRATIS"
+                    "Status ${member.email} diubah menjadi $status."
+                },
+                onFailure = { err -> "Gagal mengubah status Pro: ${err.message}" },
+            )
+        }
+    }
+
+    fun toggleAdminMemberEnabled(member: MemberAccessRecord) {
+        if (!isSuperAdmin) return
+        if (AdminConfig.isSuperAdminEmail(member.email)) {
+            _statusBanner.value = "Akun admin utama tidak dapat dinonaktifkan."
+            return
+        }
+        viewModelScope.launch {
+            val updated = member.copy(accountEnabled = !member.accountEnabled)
+            val res = repository.adminUpsertMember(updated)
+            _statusBanner.value = res.fold(
+                onSuccess = {
+                    val status = if (updated.accountEnabled) "ON (Aktif)" else "OFF (Nonaktif)"
+                    "Anggota ${member.email} disetel $status."
+                },
+                onFailure = { err -> "Gagal mengubah status ON/OFF anggota: ${err.message}" },
+            )
+        }
+    }
+
+    fun deleteAdminMember(member: MemberAccessRecord) {
+        if (!isSuperAdmin) return
+        if (AdminConfig.isSuperAdminEmail(member.email)) {
+            _statusBanner.value = "Akun admin utama tidak dapat dihapus."
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.adminDeleteMember(member.id)
+            _statusBanner.value = res.fold(
+                onSuccess = { "Anggota ${member.email} dihapus." },
+                onFailure = { err -> "Gagal menghapus anggota: ${err.message}" },
+            )
         }
     }
 
@@ -1876,5 +2160,26 @@ class StudioViewModel(
     override fun onCleared() {
         super.onCleared()
         ttsAdapter.stopPreview()
+    }
+
+    companion object {
+        fun resolveIsAccountDisabled(
+            userEmail: String?,
+            memberRecords: List<MemberAccessRecord>,
+        ): Boolean {
+            if (AdminConfig.isSuperAdminEmail(userEmail)) return false
+            return memberRecords.any { !it.accountEnabled }
+        }
+
+        fun resolveHasProAccess(
+            userEmail: String?,
+            appConfig: AppStudioConfig,
+            memberRecords: List<MemberAccessRecord>,
+        ): Boolean {
+            if (AdminConfig.isSuperAdminEmail(userEmail)) return true
+            if (memberRecords.any { !it.accountEnabled }) return false
+            if (!appConfig.proGateEnabled) return true
+            return memberRecords.any { it.proActive && it.accountEnabled }
+        }
     }
 }

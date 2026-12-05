@@ -17,6 +17,21 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isSuperAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email is string &&
+             request.auth.token.email.lower() in ['kangbas9411@gmail.com', 'tomyabdy@gmail.com'];
+    }
+
+    function isSelfVerifiedEmail(email) {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email is string &&
+             email is string &&
+             email == request.auth.token.email.lower();
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -92,6 +107,37 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidAppStudioConfig(data) {
+      return data.proGateEnabled is bool &&
+             data.appTitle is string && data.appTitle.size() >= 1 && data.appTitle.size() <= 80 &&
+             data.appSubtitle is string && data.appSubtitle.size() <= 160 &&
+             data.announcementText is string && data.announcementText.size() <= 300 &&
+             data.proBannerTitle is string && data.proBannerTitle.size() >= 1 && data.proBannerTitle.size() <= 80 &&
+             data.proPriceLabel is string && data.proPriceLabel.size() >= 1 && data.proPriceLabel.size() <= 120 &&
+             data.proBenefitsText is string && data.proBenefitsText.size() <= 300 &&
+             data.qrisTitle is string && data.qrisTitle.size() >= 1 && data.qrisTitle.size() <= 100 &&
+             data.qrisImageBase64 is string && data.qrisImageBase64.size() <= 450000 &&
+             data.promptSuggestions is list && data.promptSuggestions.size() <= 30 &&
+             data.disabledTemplateIds is list && data.disabledTemplateIds.size() <= 10 &&
+             data.disabledQuickTools is list && data.disabledQuickTools.size() <= 15 &&
+             data.updatedByEmail is string && data.updatedByEmail.size() <= 160 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMemberRecord(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+             data.email == data.email.lower() &&
+             data.displayName is string && data.displayName.size() <= 120 &&
+             data.proActive is bool &&
+             data.accountEnabled is bool &&
+             !(data.email in ['kangbas9411@gmail.com', 'tomyabdy@gmail.com'] && data.accountEnabled == false) &&
+             data.note is string && data.note.size() <= 300 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     match /users/{userId}/videos/{videoId} {
       allow list: if isOwner(userId);
       allow get: if isOwner(userId) && isValidId(videoId);
@@ -160,6 +206,99 @@ service cloud.firestore {
                        ]);
 
       allow delete: if isOwner(userId) && isValidId(settingId) && settingId == 'preferences';
+    }
+
+    match /app_config/{configId} {
+      allow get: if isSignedIn() && configId == 'studio';
+      allow list: if isSuperAdmin();
+
+      allow create: if isSuperAdmin() &&
+                       configId == 'studio' &&
+                       incoming().keys().hasAll([
+                         'proGateEnabled', 'appTitle', 'appSubtitle', 'announcementText',
+                         'proBannerTitle', 'proPriceLabel', 'proBenefitsText',
+                         'qrisTitle', 'qrisImageBase64', 'promptSuggestions',
+                         'disabledTemplateIds', 'disabledQuickTools', 'updatedByEmail',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'proGateEnabled', 'appTitle', 'appSubtitle', 'announcementText',
+                         'proBannerTitle', 'proPriceLabel', 'proBenefitsText',
+                         'qrisTitle', 'qrisImageBase64', 'promptSuggestions',
+                         'disabledTemplateIds', 'disabledQuickTools', 'updatedByEmail',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidAppStudioConfig(incoming());
+
+      allow update: if isSuperAdmin() &&
+                       configId == 'studio' &&
+                       isValidAppStudioConfig(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'proGateEnabled', 'appTitle', 'appSubtitle', 'announcementText',
+                         'proBannerTitle', 'proPriceLabel', 'proBenefitsText',
+                         'qrisTitle', 'qrisImageBase64', 'promptSuggestions',
+                         'disabledTemplateIds', 'disabledQuickTools', 'updatedByEmail',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isSuperAdmin() && configId == 'studio';
+    }
+
+    match /members/{memberId} {
+      allow get: if isSuperAdmin() ||
+                    (isValidId(memberId) && (
+                      isOwner(memberId) ||
+                      (resource != null && isSelfVerifiedEmail(existing().email))
+                    ));
+
+      allow list: if isSuperAdmin() ||
+                     (isSignedIn() &&
+                      request.auth.token.email_verified == true &&
+                      request.auth.token.email is string &&
+                      resource.data.email == request.auth.token.email.lower());
+
+      allow create: if isValidId(memberId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'email', 'displayName', 'proActive',
+                         'accountEnabled', 'note', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'email', 'displayName', 'proActive',
+                         'accountEnabled', 'note', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidMemberRecord(incoming()) &&
+                       (
+                         isSuperAdmin() ||
+                         (
+                           isOwner(memberId) &&
+                           incoming().userId == request.auth.uid &&
+                           isSelfVerifiedEmail(incoming().email) &&
+                           incoming().proActive == false &&
+                           incoming().accountEnabled == true &&
+                           incoming().note == ''
+                         )
+                       );
+
+      allow update: if isValidId(memberId) &&
+                       isValidMemberRecord(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isSuperAdmin() ||
+                         (
+                           isOwner(memberId) &&
+                           incoming().userId == existing().userId &&
+                           incoming().email == existing().email &&
+                           incoming().proActive == existing().proActive &&
+                           incoming().accountEnabled == existing().accountEnabled &&
+                           incoming().note == existing().note &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'displayName', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isSuperAdmin() && isValidId(memberId);
     }
   }
 }
