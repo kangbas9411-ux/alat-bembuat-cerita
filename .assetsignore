@@ -1,0 +1,17 @@
+# Prevent sensitive or non-web files from ever being uploaded as Cloudflare Workers Assets
+.env
+.env.example
+.git
+.gradle
+app
+build
+gradle
+debug.keystore
+debug.keystore.base64
+google-services.json
+firebase.json
+firestore.rules
+firestore.test.js
+public/assets
+*.jks
+*.keystore

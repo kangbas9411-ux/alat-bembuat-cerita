@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KisahLayar Studio — Pendamping Web &amp; Prompt Sejarah</title>
+  <meta name="description" content="Pendamping web resmi KisahLayar: susun prompt cerita sejarah, atur rasio 9:16 atau 16:9, musik latar, dan salin ke Gemini atau aplikasi Android KisahLayar." />
+  <style>
+    :root {
+      --bg: #0a140f;
+      --surface: #102018;
+      --surface-high: #162b20;
+      --gold: #e8b84e;
+      --gold-dark: #261900;
+      --emerald: #2fd383;
+      --emerald-container: #134d32;
+      --emerald-light: #bdfbe0;
+      --text: #f3f6f1;
+      --muted: #b5c9bc;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top right, #133625 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.5;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: linear-gradient(90deg, var(--surface), rgba(19, 77, 50, 0.65));
+      backdrop-filter: blur(10px);
+      padding: 8px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--gold);
+    }
+    .brand-sub {
+      font-size: 10px;
+      color: var(--emerald);
+    }
+    .badge {
+      background: var(--emerald-container);
+      color: var(--emerald-light);
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    main {
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 12px 10px 40px;
+      display: grid;
+      gap: 12px;
+    }
+    .card {
+      background: var(--surface);
+      border-radius: 18px;
+      padding: 14px;
+      display: grid;
+      gap: 10px;
+    }
+    h2 {
+      font-size: 14px;
+      color: var(--gold);
+      letter-spacing: 0.3px;
+    }
+    p.muted {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px;
+    }
+    label {
+      display: block;
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 4px;
+      font-weight: 600;
+    }
+    input, textarea, select {
+      width: 100%;
+      background: var(--surface-high);
+      color: var(--text);
+      border: 1px solid rgba(47, 211, 131, 0.22);
+      border-radius: 12px;
+      padding: 9px 11px;
+      font-size: 12.5px;
+      font-family: inherit;
+      outline: none;
+    }
+    input:focus, textarea:focus, select:focus {
+      border-color: var(--gold);
+    }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .chip {
+      background: var(--surface-high);
+      color: var(--muted);
+      border: none;
+      border-radius: 999px;
+      padding: 6px 11px;
+      font-size: 11px;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    .chip.active, .chip:hover {
+      background: var(--emerald-container);
+      color: var(--emerald-light);
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .btn-primary {
+      background: var(--gold);
+      color: var(--gold-dark);
+      border: none;
+      border-radius: 999px;
+      padding: 9px 16px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-tonal {
+      background: var(--emerald-container);
+      color: var(--emerald-light);
+      border: none;
+      border-radius: 999px;
+      padding: 9px 14px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .preview-wrap {
+      display: flex;
+      justify-content: center;
+      background: var(--bg);
+      border-radius: 14px;
+      padding: 12px;
+    }
+    .preview-frame {
+      width: 100%;
+      max-width: 480px;
+      aspect-ratio: 16 / 9;
+      border-radius: 12px;
+      background: linear-gradient(155deg, #163b29 0%, #0d1d15 65%, #2a210d 100%);
+      position: relative;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding: 16px;
+      overflow: hidden;
+      transition: all 0.2s ease;
+    }
+    .preview-frame.portrait {
+      max-width: 220px;
+      aspect-ratio: 9 / 16;
+    }
+    .preview-badge {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      background: rgba(10, 20, 15, 0.78);
+      color: var(--emerald);
+      font-size: 10px;
+      font-weight: 700;
+      padding: 4px 8px;
+      border-radius: 8px;
+    }
+    .preview-caption {
+      text-align: center;
+      font-weight: 700;
+      font-size: 13px;
+      color: #fff7e6;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.9);
+    }
+    pre {
+      background: var(--bg);
+      border-radius: 12px;
+      padding: 12px;
+      font-size: 11.5px;
+      color: var(--emerald-light);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .toast {
+      font-size: 11.5px;
+      color: var(--emerald);
+      min-height: 18px;
+    }
+    code {
+      background: var(--surface-high);
+      padding: 2px 6px;
+      border-radius: 6px;
+      color: var(--gold);
+      font-size: 11px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <div class="brand-title">KisahLayar Studio</div>
+      <div class="brand-sub" id="statusLine">MP4 16:9 + GIF • 5 Terpisah • Cloudflare Ready</div>
+    </div>
+    <span class="badge">Android + Web</span>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>PRATINJAU RASIO &amp; NARASI</h2>
+      <div class="preview-wrap">
+        <div class="preview-frame" id="previewFrame">
+          <span class="preview-badge" id="previewBadge">16:9 • Musik Auto • GIF Aktif</span>
+          <div class="preview-caption" id="previewCaption">
+            Malin Kundang — kisah sejarah Nusantara penuh ketegangan.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>PERENCANA PROMPT KE GEMINI</h2>
+      <div class="chips" id="presetChips">
+        <button class="chip active" data-topic="Malin Kundang">Malin Kundang</button>
+        <button class="chip" data-topic="Sumpah Palapa Gajah Mada">Sumpah Palapa</button>
+        <button class="chip" data-topic="Legenda Roro Jonggrang">Roro Jonggrang</button>
+        <button class="chip" data-topic="Perang Diponegoro 1825">Perang Diponegoro</button>
+        <button class="chip" data-topic="Kerajaan Sriwijaya Maritim">Sriwijaya Maritim</button>
+      </div>
+
+      <div>
+        <label for="topicInput">Topik atau Prompt Sejarah</label>
+        <textarea id="topicInput" rows="2">Malin Kundang</textarea>
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <label for="ratioSelect">Ukuran Rasio Video</label>
+          <select id="ratioSelect">
+            <option value="16:9">16:9 Landscape (YouTube)</option>
+            <option value="9:16">9:16 Portrait (Shorts / TikTok / Reels)</option>
+          </select>
+        </div>
+        <div>
+          <label for="countInput">Jumlah Video / Bagian (1–25)</label>
+          <input id="countInput" type="number" min="1" max="25" value="5" />
+        </div>
+        <div>
+          <label for="outputSelect">Mode Output</label>
+          <select id="outputSelect">
+            <option value="terpisah">Video Terpisah (Multi File)</option>
+            <option value="komplit">Video Komplit (1 File Gabungan)</option>
+          </select>
+        </div>
+        <div>
+          <label for="moodSelect">Musik Latar &amp; Nuansa GIF</label>
+          <select id="moodSelect">
+            <option value="Otomatis Cerita">Otomatis Sesuai Cerita</option>
+            <option value="Epik Heroik">Epik Heroik</option>
+            <option value="Sedih Haru">Sedih &amp; Haru</option>
+            <option value="Ceria Semangat">Ceria &amp; Senang</option>
+            <option value="Tegang Dramatis">Tegang Dramatis</option>
+            <option value="Tenang Damai">Tenang Damai</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="btn-primary" id="copyPromptBtn">Salin Prompt Gemini</button>
+        <a class="btn-tonal" href="https://gemini.google.com/app" target="_blank" rel="noopener noreferrer">Buka Gemini</a>
+      </div>
+      <div class="toast" id="toastMsg"></div>
+      <pre id="promptOutput"></pre>
+    </section>
+
+    <section class="card">
+      <h2>PANDUAN DEPLOY CLOUDFLARE (BEBAS EROR)</h2>
+      <p class="muted">
+        Repositori ini adalah aplikasi Android Kotlin/Jetpack Compose (untuk merakit MP4, GIF, &amp; TTS langsung di HP Android) yang kini sudah dilengkapi target web statis siap deploy ke Cloudflare Pages maupun Cloudflare Workers:
+      </p>
+      <p class="muted">
+        • Build command: <code>npm run build</code><br />
+        • Build output directory: <code>dist</code><br />
+        • Workers deploy command: <code>npx wrangler deploy</code>
+      </p>
+    </section>
+  </main>
+
+  <script>
+    const topicInput = document.getElementById("topicInput");
+    const ratioSelect = document.getElementById("ratioSelect");
+    const countInput = document.getElementById("countInput");
+    const outputSelect = document.getElementById("outputSelect");
+    const moodSelect = document.getElementById("moodSelect");
+    const previewFrame = document.getElementById("previewFrame");
+    const previewBadge = document.getElementById("previewBadge");
+    const previewCaption = document.getElementById("previewCaption");
+    const promptOutput = document.getElementById("promptOutput");
+    const statusLine = document.getElementById("statusLine");
+    const toastMsg = document.getElementById("toastMsg");
+
+    function updateStudio() {
+      const topic = (topicInput.value || "Kisah Sejarah Nusantara").trim();
+      const ratio = ratioSelect.value;
+      const count = Math.min(25, Math.max(1, parseInt(countInput.value || "5", 10) || 5));
+      const modeText = outputSelect.value === "terpisah" ? `${count} Terpisah` : `Komplit (${count} Adegan)`;
+      const mood = moodSelect.value;
+
+      previewFrame.classList.toggle("portrait", ratio === "9:16");
+      previewBadge.textContent = `${ratio} • ${mood} • GIF Aktif`;
+      previewCaption.textContent = `${topic} — kisah sejarah penuh makna.`;
+      statusLine.textContent = `MP4 ${ratio} + GIF • ${modeText} • Cloudflare Ready`;
+
+      promptOutput.textContent =
+`Buatkan naskah dan ${count} adegan visual bersambung untuk kisah sejarah: "${topic}".
+- Rasio layar: ${ratio}
+- Mode output: ${modeText}
+- Suasana & musik latar: ${mood}
+- Format setiap adegan: Judul singkat, deskripsi visual sinematik untuk gambar/GIF, dan 1–2 kalimat narasi puitis Bahasa Indonesia.`;
+    }
+
+    document.getElementById("presetChips").addEventListener("click", (e) => {
+      const btn = e.target.closest(".chip");
+      if (!btn) return;
+      document.querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
+      btn.classList.add("active");
+      topicInput.value = btn.dataset.topic;
+      updateStudio();
+    });
+
+    [topicInput, ratioSelect, countInput, outputSelect, moodSelect].forEach((el) => {
+      el.addEventListener("input", updateStudio);
+      el.addEventListener("change", updateStudio);
+    });
+
+    document.getElementById("copyPromptBtn").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(promptOutput.textContent);
+        toastMsg.textContent = "Prompt Gemini disalin! Siap ditempel di Gemini atau KisahLayar Android.";
+      } catch {
+        toastMsg.textContent = "Pilih dan salin teks prompt di bawah ini secara manual.";
+      }
+    });
+
+    updateStudio();
+  </script>
+</body>
+</html>

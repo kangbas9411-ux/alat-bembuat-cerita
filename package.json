@@ -1,0 +1,14 @@
+{
+  "name": "kisahlayar-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "KisahLayar Studio Web Companion & Cloudflare deployment target for the KisahLayar Android app",
+  "scripts": {
+    "build": "node scripts/build-cloudflare.mjs",
+    "cf:build": "node scripts/build-cloudflare.mjs",
+    "deploy": "wrangler deploy"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
