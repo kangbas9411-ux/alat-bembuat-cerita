@@ -204,6 +204,61 @@ class VideoFileStorage(private val context: Context) {
         val normalizedWavFile: File,
     )
 
+    data class BundledVoiceAssetSpec(
+        val assetFileName: String,
+        val stableId: String,
+        val label: String,
+        val preferMaleDefault: Boolean,
+    )
+
+    val bundledVoiceSpecs: List<BundledVoiceAssetSpec> = listOf(
+        BundledVoiceAssetSpec("suaraku_utama.mp3", "bundled_suaraku_utama", "Suara Kang Bas (Utama)", true),
+        BundledVoiceAssetSpec("suaramu_hangat.mp3", "bundled_suaramu_hangat", "Suara Kang Bas (Hangat)", true),
+        BundledVoiceAssetSpec("suarami_mantap.mp3", "bundled_suarami_mantap", "Suara Kang Bas (Mantap)", true),
+        BundledVoiceAssetSpec("susrasu_wibawa.mp3", "bundled_susrasu_wibawa", "Suara Kang Bas (Wibawa)", true),
+        BundledVoiceAssetSpec("suara_sambutan.mp3", "bundled_suara_sambutan", "Suara Sambutan Kang Bas", false),
+        BundledVoiceAssetSpec("perawi_griyo.mp3", "bundled_perawi_griyo", "Perawi Griyo Kang Bas", false),
+        BundledVoiceAssetSpec("salma_1.mp3", "bundled_salma_1", "Salma 1 (Ramah)", false),
+        BundledVoiceAssetSpec("salma_2.mp3", "bundled_salma_2", "Salma 2 (Ceria)", false),
+        BundledVoiceAssetSpec("salma_3.mp3", "bundled_salma_3", "Salma 3 (Lembut)", false),
+        BundledVoiceAssetSpec("suaraku_studio_1.wav", "bundled_suaraku_studio_1", "Suaraku Studio 1", true),
+        BundledVoiceAssetSpec("suaraku_studio_2.wav", "bundled_suaraku_studio_2", "Suaraku Studio 2", true),
+        BundledVoiceAssetSpec("suaraku_studio_3.wav", "bundled_suaraku_studio_3", "Suaraku Studio 3", true),
+    )
+
+    suspend fun stageBundledVoiceAssets(existingIds: Set<String>): List<StagedCustomVoiceFile> =
+        withContext(Dispatchers.IO) {
+            val staged = mutableListOf<StagedCustomVoiceFile>()
+            bundledVoiceSpecs.forEach { spec ->
+                val targetWav = File(getCustomVoicesDir(), "${spec.stableId}.wav")
+                if (spec.stableId in existingIds && targetWav.exists() && targetWav.length() > 44L) {
+                    return@forEach
+                }
+                runCatching {
+                    val ext = spec.assetFileName.substringAfterLast('.', "tmp")
+                    val rawTemp = File(getAudioCacheDir(), "${spec.stableId}_asset.$ext")
+                    context.assets.open("bundled_voices/${spec.assetFileName}").use { input ->
+                        rawTemp.outputStream().use { out ->
+                            input.copyTo(out)
+                        }
+                    }
+                    if (rawTemp.exists() && rawTemp.length() > 0L) {
+                        staged.add(
+                            StagedCustomVoiceFile(
+                                id = spec.stableId,
+                                label = spec.label,
+                                rawTempFile = rawTemp,
+                                normalizedWavFile = targetWav,
+                            )
+                        )
+                    } else {
+                        rawTemp.delete()
+                    }
+                }
+            }
+            staged
+        }
+
     suspend fun stageCustomVoiceUris(uris: List<Uri>): List<StagedCustomVoiceFile> =
         withContext(Dispatchers.IO) {
             val resolver = context.contentResolver

@@ -655,7 +655,7 @@ class SmartCollageProcessor {
      * Recursive XY-cut collage panel detector using uniform gutter bands (white, black, or solid dividers).
      */
     private fun detectPixelCollageRegions(bitmap: Bitmap): List<Rect> {
-        val sampleMax = 480
+        val sampleMax = 640
         val scale = min(1f, sampleMax.toFloat() / max(bitmap.width, bitmap.height).coerceAtLeast(1))
         val sw = (bitmap.width * scale).toInt().coerceAtLeast(32)
         val sh = (bitmap.height * scale).toInt().coerceAtLeast(32)
@@ -671,7 +671,7 @@ class SmartCollageProcessor {
         val invScaleX = bitmap.width.toFloat() / sw.toFloat()
         val invScaleY = bitmap.height.toFloat() / sh.toFloat()
 
-        val rowTol = (bitmap.height * 0.12f).toInt().coerceAtLeast(24)
+        val rowTol = (bitmap.height * 0.10f).toInt().coerceAtLeast(20)
         return smallRegions.map { r ->
             val fullRect = Rect(
                 (r.left * invScaleX).toInt().coerceIn(0, bitmap.width - 1),
@@ -681,8 +681,8 @@ class SmartCollageProcessor {
             )
             trimSolidBorderMargins(bitmap, fullRect)
         }.filter {
-            it.width() >= (bitmap.width * 0.14f) &&
-                it.height() >= (bitmap.height * 0.14f)
+            it.width() >= (bitmap.width * 0.13f) &&
+                it.height() >= (bitmap.height * 0.13f)
         }.sortedWith(
             compareBy<Rect> { it.top / rowTol }.thenBy { it.left }
         )
@@ -696,8 +696,8 @@ class SmartCollageProcessor {
         depth: Int,
     ): List<Rect> {
         if (depth >= 4) return listOf(region)
-        val minW = (imgW * 0.16f).toInt().coerceAtLeast(48)
-        val minH = (imgH * 0.16f).toInt().coerceAtLeast(48)
+        val minW = (imgW * 0.13f).toInt().coerceAtLeast(34)
+        val minH = (imgH * 0.13f).toInt().coerceAtLeast(34)
         if (region.width() < minW * 2 && region.height() < minH * 2) return listOf(region)
 
         val hCuts = if (region.height() >= minH * 2) {
@@ -743,10 +743,6 @@ class SmartCollageProcessor {
         if (primaryLen < minSegment * 2) return emptyList()
 
         val uniformLines = BooleanArray(primaryLen)
-        val lineMeanLum = FloatArray(primaryLen)
-        val lineMeanR = FloatArray(primaryLen)
-        val lineMeanG = FloatArray(primaryLen)
-        val lineMeanB = FloatArray(primaryLen)
 
         for (i in 0 until primaryLen) {
             val coord = primaryStart + i
@@ -754,7 +750,7 @@ class SmartCollageProcessor {
             var sumG = 0.0
             var sumB = 0.0
             var count = 0
-            val step = (crossLen / 64).coerceAtLeast(1)
+            val step = (crossLen / 72).coerceAtLeast(1)
             var c = crossStart + (crossLen * 0.03f).toInt()
             val limit = crossEnd - (crossLen * 0.03f).toInt()
             while (c < limit) {
@@ -769,10 +765,6 @@ class SmartCollageProcessor {
             val mR = (sumR / count).toFloat()
             val mG = (sumG / count).toFloat()
             val mB = (sumB / count).toFloat()
-            lineMeanR[i] = mR
-            lineMeanG[i] = mG
-            lineMeanB[i] = mB
-            lineMeanLum[i] = 0.299f * mR + 0.587f * mG + 0.114f * mB
 
             var diffSum = 0.0
             var outlierCount = 0
@@ -784,12 +776,12 @@ class SmartCollageProcessor {
                 val db = abs(Color.blue(px) - mB)
                 val dist = dr + dg + db
                 diffSum += dist
-                if (dist > 36f) outlierCount++
+                if (dist > 44f) outlierCount++
                 c += step
             }
             val meanDist = diffSum / count
             val outlierRatio = outlierCount.toFloat() / count.toFloat()
-            uniformLines[i] = meanDist < 16.0 && outlierRatio < 0.06f
+            uniformLines[i] = meanDist < 24.0 && outlierRatio < 0.11f
         }
 
         val rawBands = mutableListOf<IntRange>()
@@ -860,29 +852,29 @@ class SmartCollageProcessor {
 
         val varBefore = sampleSideVariance(beforeStart, beforeEnd)
         val varAfter = sampleSideVariance(afterStart, afterEnd)
-        return varBefore > 45f && varAfter > 45f
+        return varBefore > 36f && varAfter > 36f
     }
 
     /**
-     * Fallback for borderless grid collages where adjacent photos touch directly without a gutter:
-     * detects sharp full-span discontinuity lines near 1/2 or 1/3 fractions.
+     * Fallback for borderless grid collages (2x2, 3x3, 3x4, 4x4, up to 5x5) where adjacent photos touch directly:
+     * detects repeating full-span sharp discontinuity lines at equal grid fractions 1/n..n-1/n.
      */
     private fun detectSharpSeamCollage(bitmap: Bitmap): List<Rect> {
-        val sampleMax = 360
+        val sampleMax = 480
         val scale = min(1f, sampleMax.toFloat() / max(bitmap.width, bitmap.height).coerceAtLeast(1))
-        val sw = (bitmap.width * scale).toInt().coerceAtLeast(40)
-        val sh = (bitmap.height * scale).toInt().coerceAtLeast(40)
+        val sw = (bitmap.width * scale).toInt().coerceAtLeast(48)
+        val sh = (bitmap.height * scale).toInt().coerceAtLeast(48)
         val small = Bitmap.createScaledBitmap(bitmap, sw, sh, true)
         val pixels = IntArray(sw * sh)
         small.getPixels(pixels, 0, sw, 0, 0, sw, sh)
         if (small !== bitmap) small.recycle()
 
-        val vSeam = findStrongestSharpSeam(pixels, sw, sh, horizontal = false)
-        val hSeam = findStrongestSharpSeam(pixels, sw, sh, horizontal = true)
-        if (vSeam == null && hSeam == null) return emptyList()
+        val vSeams = findBestGridSharpSeams(pixels, sw, sh, horizontal = false)
+        val hSeams = findBestGridSharpSeams(pixels, sw, sh, horizontal = true)
+        if (vSeams.isEmpty() && hSeams.isEmpty()) return emptyList()
 
-        val xSplits = listOfNotNull(0, vSeam, sw).distinct().sorted()
-        val ySplits = listOfNotNull(0, hSeam, sh).distinct().sorted()
+        val xSplits = (listOf(0) + vSeams + listOf(sw)).distinct().sorted()
+        val ySplits = (listOf(0) + hSeams + listOf(sh)).distinct().sorted()
         if ((xSplits.size - 1) * (ySplits.size - 1) < 2) return emptyList()
 
         val invX = bitmap.width.toFloat() / sw
@@ -896,7 +888,7 @@ class SmartCollageProcessor {
                     (xSplits[xi + 1] * invX).toInt(),
                     (ySplits[yi + 1] * invY).toInt(),
                 )
-                if (r.width() >= bitmap.width * 0.22f && r.height() >= bitmap.height * 0.22f) {
+                if (r.width() >= bitmap.width * 0.13f && r.height() >= bitmap.height * 0.13f) {
                     rects.add(trimSolidBorderMargins(bitmap, r))
                 }
             }
@@ -904,23 +896,23 @@ class SmartCollageProcessor {
         return if (rects.size >= 2) rects else emptyList()
     }
 
-    private fun findStrongestSharpSeam(
+    private fun findBestGridSharpSeams(
         pixels: IntArray,
         w: Int,
         h: Int,
         horizontal: Boolean,
-    ): Int? {
+    ): List<Int> {
         val len = if (horizontal) h else w
         val cross = if (horizontal) w else h
-        val start = (len * 0.24f).toInt()
-        val end = (len * 0.76f).toInt()
-        if (end <= start + 10) return null
+        if (len < 60) return emptyList()
 
         val diffs = FloatArray(len)
+        val crossStart = (cross * 0.03f).toInt()
+        val crossEnd = (cross * 0.97f).toInt()
         for (i in 2 until len - 2) {
             var sum = 0.0
             var cnt = 0
-            for (c in 0 until cross step 3) {
+            for (c in crossStart until crossEnd step 2) {
                 val p1 = if (horizontal) pixels[(i - 1) * w + c] else pixels[c * w + (i - 1)]
                 val p2 = if (horizontal) pixels[i * w + c] else pixels[c * w + i]
                 val d = abs(Color.red(p1) - Color.red(p2)) +
@@ -932,33 +924,56 @@ class SmartCollageProcessor {
             diffs[i] = if (cnt > 0) (sum / cnt).toFloat() else 0f
         }
 
-        // Only accept a sharp collage seam if it lies near exact 1/2 (0.47..0.53) or 1/3 (0.31..0.36, 0.64..0.69)
-        // AND has at least 4.2x the gradient of neighboring rows/columns (characteristic of stitched panels).
-        val avgDiff = diffs.slice(start..end).average().toFloat().coerceAtLeast(1f)
-        var bestPos: Int? = null
-        var bestRatio = 0f
-        for (i in start..end) {
-            val frac = i.toFloat() / len.toFloat()
-            val nearGridFrac = abs(frac - 0.5f) < 0.035f ||
-                abs(frac - 0.333f) < 0.03f ||
-                abs(frac - 0.667f) < 0.03f
-            if (!nearGridFrac) continue
+        // Evaluate candidate grid counts n = 5, 4, 3, 2 (prefer higher grid count when every seam k/n is strongly confirmed)
+        var bestCuts: List<Int> = emptyList()
+        var bestScore = 0f
 
-            val localNeighbors = (max(start, i - 6)..min(end, i + 6))
-                .filter { abs(it - i) >= 2 }
-                .map { diffs[it] }
-            val neighborAvg = if (localNeighbors.isNotEmpty()) {
-                localNeighbors.average().toFloat().coerceAtLeast(2f)
-            } else {
-                avgDiff
+        for (n in 5 downTo 2) {
+            val cuts = mutableListOf<Int>()
+            var scoreSum = 0f
+            var allValid = true
+            val tol = (len * 0.042f).toInt().coerceAtLeast(4)
+
+            for (k in 1 until n) {
+                val target = ((len * k.toFloat()) / n.toFloat()).toInt()
+                val lo = max(6, target - tol)
+                val hi = min(len - 7, target + tol)
+                var localBestPos = -1
+                var localBestRatio = 0f
+                for (i in lo..hi) {
+                    val neighbors = (max(2, i - 8)..min(len - 3, i + 8))
+                        .filter { abs(it - i) >= 3 }
+                        .map { diffs[it] }
+                    val neighborAvg = if (neighbors.isNotEmpty()) {
+                        neighbors.average().toFloat().coerceAtLeast(2f)
+                    } else {
+                        12f
+                    }
+                    val ratio = diffs[i] / neighborAvg
+                    val minDiffNeeded = if (n >= 3) 34f else 48f
+                    val minRatioNeeded = if (n >= 3) 2.35f else 3.4f
+                    if (diffs[i] > minDiffNeeded && ratio > minRatioNeeded && ratio > localBestRatio) {
+                        localBestRatio = ratio
+                        localBestPos = i
+                    }
+                }
+                if (localBestPos < 0) {
+                    allValid = false
+                    break
+                }
+                cuts.add(localBestPos)
+                scoreSum += localBestRatio
             }
-            val ratio = diffs[i] / neighborAvg
-            if (diffs[i] > 58f && ratio > 4.2f && ratio > bestRatio) {
-                bestRatio = ratio
-                bestPos = i
+
+            if (allValid && cuts.size == n - 1) {
+                val weightedScore = scoreSum + n * 1.4f
+                if (weightedScore > bestScore) {
+                    bestScore = weightedScore
+                    bestCuts = cuts
+                }
             }
         }
-        return bestPos
+        return bestCuts
     }
 
     private fun sliceByCuts(

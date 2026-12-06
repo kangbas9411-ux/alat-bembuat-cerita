@@ -59,6 +59,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -153,6 +154,66 @@ class StudioViewModel(
                 displayName = currentUserDisplayName,
             )
         }
+        viewModelScope.launch {
+            seedBundledNarratorVoicesIfNeeded()
+        }
+    }
+
+    private suspend fun seedBundledNarratorVoicesIfNeeded() {
+        val currentCfg = settingsDataStore.configFlow.first()
+        val existingIds = currentCfg.customVoices.map { it.id }.toSet()
+        val alreadySeeded = settingsDataStore.isBundledVoicesSeeded()
+        val allBundledPresent = fileStorage.bundledVoiceSpecs.all { spec ->
+            spec.stableId in existingIds && File(fileStorage.getCustomVoicesDir(), "${spec.stableId}.wav").exists()
+        }
+        if (alreadySeeded && (existingIds.isNotEmpty() || allBundledPresent)) {
+            return
+        }
+
+        val staged = fileStorage.stageBundledVoiceAssets(existingIds)
+        if (staged.isNotEmpty()) {
+            val seededVoices = withContext(Dispatchers.IO) {
+                staged.mapNotNull { item ->
+                    val conv = runCatching {
+                        val durMs = ModularNarrationTtsAdapter.convertAudioFileToNormalizedWav(
+                            sourceFile = item.rawTempFile,
+                            outputWavFile = item.normalizedWavFile,
+                        )
+                        val profile = ModularNarrationTtsAdapter.analyzeVoiceAudioProfile(item.normalizedWavFile)
+                        CustomVoiceEntry(
+                            id = item.id,
+                            label = item.label,
+                            audioFilePath = item.normalizedWavFile.absolutePath,
+                            durationMs = durMs,
+                            medianF0Hz = profile.medianF0Hz,
+                            preferMale = profile.preferMale,
+                            speechPaceFactor = profile.speechPaceFactor,
+                            warmthScore = profile.warmthScore,
+                        )
+                    }.getOrNull()
+                    runCatching { item.rawTempFile.delete() }
+                    if (conv == null) {
+                        runCatching { item.normalizedWavFile.delete() }
+                    }
+                    conv
+                }
+            }
+            if (seededVoices.isNotEmpty()) {
+                val latestCfg = settingsDataStore.configFlow.first()
+                val latestIds = latestCfg.customVoices.map { it.id }.toSet()
+                val merged = (seededVoices.filter { it.id !in latestIds } + latestCfg.customVoices).take(40)
+                val preferredId = latestCfg.selectedCustomVoiceId?.takeIf { id -> merged.any { it.id == id } }
+                    ?: merged.firstOrNull { it.id == "bundled_suaraku_utama" }?.id
+                    ?: merged.firstOrNull()?.id
+                settingsDataStore.updateConfig(
+                    latestCfg.copy(
+                        customVoices = merged,
+                        selectedCustomVoiceId = preferredId,
+                    )
+                )
+            }
+        }
+        settingsDataStore.markBundledVoicesSeeded()
     }
 
     val videosState: StateFlow<UiState<List<VideoProject>>> = repository.observeVideos(currentUserId)
@@ -473,7 +534,7 @@ class StudioViewModel(
                 return@launch
             }
             val currentCfg = localConfig.value
-            val updatedList = (currentCfg.customVoices + importedVoices).takeLast(20)
+            val updatedList = (currentCfg.customVoices + importedVoices).takeLast(40)
             val chosenId = importedVoices.first().id
             settingsDataStore.updateConfig(
                 currentCfg.copy(

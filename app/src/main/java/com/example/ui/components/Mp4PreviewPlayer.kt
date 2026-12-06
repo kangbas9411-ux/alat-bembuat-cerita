@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.graphics.SurfaceTexture
+import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.view.Surface
 import android.view.TextureView
@@ -138,8 +139,15 @@ fun Mp4PreviewPlayer(
                                     val surface = Surface(st)
                                     activeSurface = surface
                                     val mp = MediaPlayer().apply {
+                                        setAudioAttributes(
+                                            AudioAttributes.Builder()
+                                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                                                .build()
+                                        )
                                         setDataSource(mp4File.absolutePath)
                                         setSurface(surface)
+                                        setVolume(1.0f, 1.0f)
                                         setOnVideoSizeChangedListener { _, vw, vh ->
                                             if (vw > 0 && vh > 0) {
                                                 videoAspectRatio = (vw.toFloat() / vh.toFloat()).coerceIn(0.45f, 2.2f)
@@ -153,6 +161,7 @@ fun Mp4PreviewPlayer(
                                             if (vw > 0 && vh > 0) {
                                                 videoAspectRatio = (vw.toFloat() / vh.toFloat()).coerceIn(0.45f, 2.2f)
                                             }
+                                            preparedMp.setVolume(1.0f, 1.0f)
                                             preparedMp.seekTo(120)
                                             positionMs = 120
                                         }
@@ -196,8 +205,15 @@ fun Mp4PreviewPlayer(
                                 isPlaying = false
                                 positionMs = 0
                                 val mp = MediaPlayer().apply {
+                                    setAudioAttributes(
+                                        AudioAttributes.Builder()
+                                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                                            .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                                            .build()
+                                    )
                                     setDataSource(currentPath)
                                     setSurface(surface)
+                                    setVolume(1.0f, 1.0f)
                                     setOnVideoSizeChangedListener { _, vw, vh ->
                                         if (vw > 0 && vh > 0) {
                                             videoAspectRatio = (vw.toFloat() / vh.toFloat()).coerceIn(0.45f, 2.2f)
@@ -211,6 +227,7 @@ fun Mp4PreviewPlayer(
                                         if (vw > 0 && vh > 0) {
                                             videoAspectRatio = (vw.toFloat() / vh.toFloat()).coerceIn(0.45f, 2.2f)
                                         }
+                                        preparedMp.setVolume(1.0f, 1.0f)
                                         preparedMp.seekTo(120)
                                         positionMs = 120
                                     }

@@ -27,6 +27,7 @@ import com.example.model.VideoAspectRatio
 import com.example.model.VideoProviderOption
 import com.example.model.VideoTemplate
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
@@ -65,6 +66,7 @@ class SettingsDataStore(private val context: Context) {
         val ANIMATE_UPLOADED_IMAGES_GIF = booleanPreferencesKey("animate_uploaded_images_gif")
         val NARRATION_MUSIC_MOOD = stringPreferencesKey("narration_music_mood")
         val MUSIC_VOLUME = floatPreferencesKey("music_volume")
+        val BUNDLED_VOICES_SEEDED = booleanPreferencesKey("bundled_voices_seeded_v1")
     }
 
     val configFlow: Flow<LocalApiConfig> = context.studioDataStore.data.map { prefs ->
@@ -138,6 +140,17 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.ANIMATE_UPLOADED_IMAGES_GIF] = config.animateUploadedImagesAsGif
             prefs[Keys.NARRATION_MUSIC_MOOD] = config.narrationMusic.id
             prefs[Keys.MUSIC_VOLUME] = config.musicVolume.coerceIn(0.05f, 0.70f)
+        }
+    }
+
+    suspend fun isBundledVoicesSeeded(): Boolean {
+        val prefs = context.studioDataStore.data.first()
+        return prefs[Keys.BUNDLED_VOICES_SEEDED] == true
+    }
+
+    suspend fun markBundledVoicesSeeded() {
+        context.studioDataStore.edit { prefs ->
+            prefs[Keys.BUNDLED_VOICES_SEEDED] = true
         }
     }
 

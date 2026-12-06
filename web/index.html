@@ -68,6 +68,10 @@
 
           <!-- Active Video Result Actions -->
           <div id="activeResultBox" class="hidden" style="display:flex;flex-direction:column;gap:8px;">
+            <div class="row-between" style="gap:8px;align-items:center;">
+              <span class="small-meta" id="activeNarratorStatusLabel" style="color:var(--emerald-bright);">🔊 Narasi siap dibacakan</span>
+              <button class="btn btn-soft" style="min-height:28px;padding:3px 9px;font-size:10px;" id="replayNarrationVoiceBtn" type="button">🗣 Baca Narasi</button>
+            </div>
             <div id="batchSwitcherRow" class="chips-scroll hidden"></div>
             <div class="row-gap">
               <button class="btn btn-primary flex-1" id="downloadVideoBtn" type="button">⬇ Download Video</button>
@@ -296,7 +300,13 @@
           <img id="qrisModalImage" alt="QRIS Pembayaran Pro" />
         </div>
         <div class="muted" id="qrisEmptyNotice">
-          Gambar QRIS belum diunggah admin. Silakan isi atau lampirkan bukti pembayaran di bawah untuk konfirmasi langsung ke admin.
+          <div>Gambar QRIS belum diunggah oleh admin. Masuk sebagai Admin di Pengaturan untuk mengunggah QRIS, atau kirim bukti pembayaran lewat kolom di bawah.</div>
+          <div id="qrisEmptyAdminUploadWrap" class="hidden" style="margin-top:8px;">
+            <label class="btn btn-emerald" style="cursor:pointer;width:100%;">
+              📤 Unggah / Pasang Gambar QRIS Sekarang
+              <input type="file" id="qrisInlineAdminUploadInput" accept="image/*" class="hidden" />
+            </label>
+          </div>
         </div>
       </div>
 

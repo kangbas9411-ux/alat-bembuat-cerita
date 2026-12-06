@@ -57,10 +57,25 @@ const TEMPLATES = [
 ];
 
 const BUILTIN_VOICES = [
-  { id: "NARATOR_WIBAWA", name: "Dalang Wibawa", gender: "Laki-laki", pitch: 0.9, rate: 0.95 },
-  { id: "PERAWI_LEMBUT", name: "Perawi Lembut", gender: "Perempuan", pitch: 1.15, rate: 0.98 },
-  { id: "SEJARAWAN_TEGAS", name: "Sejarawan Tegas", gender: "Laki-laki", pitch: 0.85, rate: 1.02 },
-  { id: "PUTRI_CERITA", name: "Putri Cerita", gender: "Perempuan", pitch: 1.22, rate: 1.0 },
+  { id: "NARATOR_WIBAWA", name: "Dalang Wibawa", gender: "Laki-laki", preferMale: true, pitch: 0.9, rate: 0.95 },
+  { id: "PERAWI_LEMBUT", name: "Perawi Lembut", gender: "Perempuan", preferMale: false, pitch: 1.15, rate: 0.98 },
+  { id: "SEJARAWAN_TEGAS", name: "Sejarawan Tegas", gender: "Laki-laki", preferMale: true, pitch: 0.85, rate: 1.02 },
+  { id: "PUTRI_CERITA", name: "Putri Cerita", gender: "Perempuan", preferMale: false, pitch: 1.22, rate: 1.0 },
+];
+
+const BUNDLED_CUSTOM_VOICES = [
+  { id: "bundled_suaraku_utama", label: "Suara Kang Bas (Utama)", dataUrl: "/assets/voices/suaraku_utama.mp3", preferMale: true, pitch: 0.92, rate: 0.98, medianF0Hz: 126, bundled: true },
+  { id: "bundled_suaramu_hangat", label: "Suara Kang Bas (Hangat)", dataUrl: "/assets/voices/suaramu_hangat.mp3", preferMale: true, pitch: 0.95, rate: 0.96, medianF0Hz: 132, bundled: true },
+  { id: "bundled_suarami_mantap", label: "Suara Kang Bas (Mantap)", dataUrl: "/assets/voices/suarami_mantap.mp3", preferMale: true, pitch: 0.88, rate: 0.97, medianF0Hz: 122, bundled: true },
+  { id: "bundled_susrasu_wibawa", label: "Suara Kang Bas (Wibawa)", dataUrl: "/assets/voices/susrasu_wibawa.mp3", preferMale: true, pitch: 0.85, rate: 0.95, medianF0Hz: 118, bundled: true },
+  { id: "bundled_suara_sambutan", label: "Suara Sambutan Kang Bas", dataUrl: "/assets/voices/suara_sambutan.mp3", preferMale: false, pitch: 1.08, rate: 0.98, medianF0Hz: 196, bundled: true },
+  { id: "bundled_perawi_griyo", label: "Perawi Griyo Kang Bas", dataUrl: "/assets/voices/perawi_griyo.mp3", preferMale: false, pitch: 1.12, rate: 0.97, medianF0Hz: 204, bundled: true },
+  { id: "bundled_salma_1", label: "Salma 1 (Ramah)", dataUrl: "/assets/voices/salma_1.mp3", preferMale: false, pitch: 1.18, rate: 1.0, medianF0Hz: 222, bundled: true },
+  { id: "bundled_salma_2", label: "Salma 2 (Ceria)", dataUrl: "/assets/voices/salma_2.mp3", preferMale: false, pitch: 1.22, rate: 1.02, medianF0Hz: 228, bundled: true },
+  { id: "bundled_salma_3", label: "Salma 3 (Lembut)", dataUrl: "/assets/voices/salma_3.mp3", preferMale: false, pitch: 1.15, rate: 0.96, medianF0Hz: 214, bundled: true },
+  { id: "bundled_suaraku_studio_1", label: "Suaraku Studio 1", dataUrl: "/assets/voices/suaraku_studio_1.wav", preferMale: true, pitch: 0.91, rate: 0.98, medianF0Hz: 125, bundled: true },
+  { id: "bundled_suaraku_studio_2", label: "Suaraku Studio 2", dataUrl: "/assets/voices/suaraku_studio_2.wav", preferMale: true, pitch: 0.93, rate: 0.98, medianF0Hz: 128, bundled: true },
+  { id: "bundled_suaraku_studio_3", label: "Suaraku Studio 3", dataUrl: "/assets/voices/suaraku_studio_3.wav", preferMale: true, pitch: 0.9, rate: 0.97, medianF0Hz: 124, bundled: true },
 ];
 
 const MUSIC_MOODS = [
@@ -113,8 +128,8 @@ const state = {
   promptInput: "Malin Kundang",
   selectedTemplateId: "sinematik",
   selectedVoiceId: "NARATOR_WIBAWA",
-  selectedCustomVoiceId: null,
-  customVoices: [], // { id, label, dataUrl, durationSec }
+  selectedCustomVoiceId: "bundled_suaraku_utama",
+  customVoices: BUNDLED_CUSTOM_VOICES.map((v) => ({ ...v })), // { id, label, dataUrl, preferMale, pitch, rate, medianF0Hz }
   aspectRatio: "16:9",
   animateImagesAsGif: true,
   musicMood: "AUTO",
@@ -143,7 +158,7 @@ const state = {
 
   // Auth, Pro & Admin
   currentUser: null,
-  appConfig: { ...DEFAULT_APP_CONFIG },
+  appConfig: { ...DEFAULT_APP_CONFIG, ...loadLocal("kl_cached_app_config", {}) },
   memberRecords: [],
   adminMembers: [],
   pendingDownloadAction: null,
@@ -160,6 +175,24 @@ let unsubConfig = null;
 let unsubSelfMembers = null;
 let unsubAdminMembers = null;
 let previewAnimFrame = 0;
+let cachedSpeechVoices = [];
+
+function refreshSpeechVoicesCache() {
+  try {
+    if ("speechSynthesis" in window) {
+      const list = window.speechSynthesis.getVoices() || [];
+      if (list.length) cachedSpeechVoices = list;
+    }
+  } catch {}
+}
+
+function createOrResumeAudioContext() {
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return null;
+  const ctx = new AudioCtx();
+  try { ctx.resume(); } catch {}
+  return ctx;
+}
 
 // =========================================================================
 // Helpers
@@ -299,6 +332,7 @@ function subscribeAppConfig() {
     (snap) => {
       if (snap.exists()) {
         state.appConfig = { ...DEFAULT_APP_CONFIG, ...snap.data() };
+        saveLocal("kl_cached_app_config", state.appConfig);
       } else {
         state.appConfig = { ...DEFAULT_APP_CONFIG };
       }
@@ -403,69 +437,281 @@ function buildStoryDraft(topicInput, count) {
 async function autoSplitCollageFile(file) {
   const dataUrl = await readFileAsDataUrl(file);
   if (!state.autoSplitCollage) {
-    return [{ id: uid(), name: file.name, dataUrl, moodHint: "AUTO" }];
+    return [{ id: uid(), name: file.name, dataUrl, moodHint: "AUTO", fromCollage: false }];
   }
   const img = await loadImage(dataUrl);
   const w = img.naturalWidth || img.width;
   const h = img.naturalHeight || img.height;
-  if (w < 200 || h < 200) {
-    return [{ id: uid(), name: file.name, dataUrl, moodHint: "AUTO" }];
+  if (w < 180 || h < 180) {
+    return [{ id: uid(), name: file.name, dataUrl, moodHint: "AUTO", fromCollage: false }];
   }
 
-  const probeW = 180;
-  const probeH = Math.max(60, Math.round((h / w) * probeW));
+  // High-res downscale (up to 640px) so 1-3px borders remain crisp
+  const sampleMax = 640;
+  const scale = Math.min(1, sampleMax / Math.max(w, h));
+  const sw = Math.max(48, Math.round(w * scale));
+  const sh = Math.max(48, Math.round(h * scale));
   const c = document.createElement("canvas");
-  c.width = probeW;
-  c.height = probeH;
+  c.width = sw;
+  c.height = sh;
   const ctx = c.getContext("2d");
-  ctx.drawImage(img, 0, 0, probeW, probeH);
-  const pixels = ctx.getImageData(0, 0, probeW, probeH).data;
+  ctx.drawImage(img, 0, 0, sw, sh);
+  const pixels = ctx.getImageData(0, 0, sw, sh).data;
 
-  // Detect central vertical/horizontal gutter seams
-  function lineUniformity(isVertical, pos) {
-    const len = isVertical ? probeH : probeW;
-    let totalDiff = 0;
-    let prevR = 0, prevG = 0, prevB = 0;
-    for (let k = 0; k < len; k++) {
-      const x = isVertical ? pos : k;
-      const y = isVertical ? k : pos;
-      const idx = (y * probeW + x) * 4;
-      const r = pixels[idx], g = pixels[idx + 1], b = pixels[idx + 2];
-      if (k > 0) totalDiff += Math.abs(r - prevR) + Math.abs(g - prevG) + Math.abs(b - prevB);
-      prevR = r; prevG = g; prevB = b;
+  function pxRgb(x, y) {
+    const idx = (y * sw + x) * 4;
+    return [pixels[idx], pixels[idx + 1], pixels[idx + 2]];
+  }
+
+  function hasTextureBothSides(rect, bandStart, bandEnd, horizontal) {
+    function variance(pStart, pEnd) {
+      const cStart = horizontal ? rect.left : rect.top;
+      const cEnd = horizontal ? rect.right : rect.bottom;
+      const step = Math.max(1, Math.floor((cEnd - cStart) / 36));
+      let sum = 0, sumSq = 0, n = 0;
+      for (let p = pStart; p <= pEnd; p += 2) {
+        for (let cr = cStart; cr < cEnd; cr += step) {
+          const [r, g, b] = horizontal ? pxRgb(cr, p) : pxRgb(p, cr);
+          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+          sum += lum;
+          sumSq += lum * lum;
+          n++;
+        }
+      }
+      if (n < 4) return 0;
+      const mean = sum / n;
+      return sumSq / n - mean * mean;
     }
-    return totalDiff / Math.max(1, len);
+    const minP = horizontal ? rect.top : rect.left;
+    const maxP = (horizontal ? rect.bottom : rect.right) - 1;
+    const b0 = Math.max(minP, bandStart - 14);
+    const b1 = Math.max(b0, bandStart - 3);
+    const a0 = Math.min(maxP, bandEnd + 3);
+    const a1 = Math.min(maxP, bandEnd + 14);
+    return variance(b0, b1) > 32 && variance(a0, a1) > 32;
   }
 
-  const vSplit = lineUniformity(true, Math.floor(probeW * 0.5)) < 16;
-  const hSplit = lineUniformity(false, Math.floor(probeH * 0.5)) < 16;
+  function findUniformBands(rect, horizontal, minSeg) {
+    const pStart = horizontal ? rect.top : rect.left;
+    const pEnd = horizontal ? rect.bottom : rect.right;
+    const cStart = horizontal ? rect.left : rect.top;
+    const cEnd = horizontal ? rect.right : rect.bottom;
+    const pLen = pEnd - pStart;
+    const cLen = Math.max(1, cEnd - cStart);
+    if (pLen < minSeg * 2) return [];
 
-  let cols = vSplit ? 2 : 1;
-  let rows = hSplit ? 2 : 1;
-  if (cols === 1 && rows === 1 && w / h > 1.75) cols = 2;
-  if (cols === 1 && rows === 1 && h / w > 1.75) rows = 2;
+    const uniform = new Array(pLen).fill(false);
+    const pad = Math.floor(cLen * 0.03);
+    const step = Math.max(1, Math.floor(cLen / 72));
+    for (let i = 0; i < pLen; i++) {
+      const coord = pStart + i;
+      let sumR = 0, sumG = 0, sumB = 0, cnt = 0;
+      for (let cr = cStart + pad; cr < cEnd - pad; cr += step) {
+        const [r, g, b] = horizontal ? pxRgb(cr, coord) : pxRgb(coord, cr);
+        sumR += r; sumG += g; sumB += b; cnt++;
+      }
+      if (!cnt) continue;
+      const mR = sumR / cnt, mG = sumG / cnt, mB = sumB / cnt;
+      let diffSum = 0, outliers = 0;
+      for (let cr = cStart + pad; cr < cEnd - pad; cr += step) {
+        const [r, g, b] = horizontal ? pxRgb(cr, coord) : pxRgb(coord, cr);
+        const dist = Math.abs(r - mR) + Math.abs(g - mG) + Math.abs(b - mB);
+        diffSum += dist;
+        if (dist > 44) outliers++;
+      }
+      if (diffSum / cnt < 25 && outliers / cnt < 0.12) {
+        uniform[i] = true;
+      }
+    }
 
-  if (cols === 1 && rows === 1) {
-    return [{ id: uid(), name: file.name, dataUrl, moodHint: "AUTO" }];
+    const bands = [];
+    let inBand = false, bStart = 0;
+    for (let i = 0; i < pLen; i++) {
+      if (uniform[i] && !inBand) { inBand = true; bStart = i; }
+      else if (!uniform[i] && inBand) { inBand = false; bands.push([pStart + bStart, pStart + i - 1]); }
+    }
+    if (inBand) bands.push([pStart + bStart, pEnd - 1]);
+
+    const maxBandW = Math.max(18, Math.floor(pLen * 0.10));
+    return bands.filter(([bs, be]) => (
+      (be - bs + 1) <= maxBandW &&
+      (bs - pStart) >= minSeg &&
+      (pEnd - 1 - be) >= minSeg &&
+      hasTextureBothSides(rect, bs, be, horizontal)
+    ));
   }
+
+  function sliceRect(rect, cuts, horizontal, minSeg) {
+    const out = [];
+    let cursor = horizontal ? rect.top : rect.left;
+    const end = horizontal ? rect.bottom : rect.right;
+    for (const [bs, be] of cuts) {
+      if (bs - cursor >= minSeg) {
+        out.push(horizontal
+          ? { left: rect.left, top: cursor, right: rect.right, bottom: bs }
+          : { left: cursor, top: rect.top, right: bs, bottom: rect.bottom });
+      }
+      cursor = be + 1;
+    }
+    if (end - cursor >= minSeg) {
+      out.push(horizontal
+        ? { left: rect.left, top: cursor, right: rect.right, bottom: end }
+        : { left: cursor, top: rect.top, right: end, bottom: rect.bottom });
+    }
+    return out;
+  }
+
+  function splitRecursively(rect, depth) {
+    if (depth >= 4) return [rect];
+    const minW = Math.max(28, Math.floor(sw * 0.12));
+    const minH = Math.max(28, Math.floor(sh * 0.12));
+    const rw = rect.right - rect.left;
+    const rh = rect.bottom - rect.top;
+    if (rw < minW * 2 && rh < minH * 2) return [rect];
+
+    if (rh >= minH * 2) {
+      const hCuts = findUniformBands(rect, true, minH);
+      if (hCuts.length) {
+        const subs = sliceRect(rect, hCuts, true, minH);
+        if (subs.length >= 2) return subs.flatMap((sr) => splitRecursively(sr, depth + 1));
+      }
+    }
+    if (rw >= minW * 2) {
+      const vCuts = findUniformBands(rect, false, minW);
+      if (vCuts.length) {
+        const subs = sliceRect(rect, vCuts, false, minW);
+        if (subs.length >= 2) return subs.flatMap((sr) => splitRecursively(sr, depth + 1));
+      }
+    }
+    return [rect];
+  }
+
+  // Pass 1: Recursive uniform-gutter XY cut
+  let smallRects = splitRecursively({ left: 0, top: 0, right: sw, bottom: sh }, 0);
+
+  // Pass 2: Multi-peak borderless sharp-seam detector (2x2, 3x2, 3x3, 3x4, 4x3, 4x4, up to 5x5)
+  if (smallRects.length < 2) {
+    function findBestGridSeams(horizontal) {
+      const len = horizontal ? sh : sw;
+      const cross = horizontal ? sw : sh;
+      if (len < 60) return [];
+      const diffs = new Float32Array(len);
+      const cStart = Math.floor(cross * 0.03);
+      const cEnd = Math.floor(cross * 0.97);
+      for (let i = 2; i < len - 2; i++) {
+        let sum = 0, cnt = 0;
+        for (let cr = cStart; cr < cEnd; cr += 2) {
+          const [r1, g1, b1] = horizontal ? pxRgb(cr, i - 1) : pxRgb(i - 1, cr);
+          const [r2, g2, b2] = horizontal ? pxRgb(cr, i) : pxRgb(i, cr);
+          sum += Math.abs(r1 - r2) + Math.abs(g1 - g2) + Math.abs(b1 - b2);
+          cnt++;
+        }
+        diffs[i] = cnt ? sum / cnt : 0;
+      }
+
+      let bestCuts = [], bestScore = 0;
+      for (let n = 5; n >= 2; n--) {
+        const tol = Math.max(4, Math.floor(len * 0.045));
+        const cuts = [];
+        let scoreSum = 0;
+        let ok = true;
+        for (let k = 1; k < n; k++) {
+          const target = Math.floor((len * k) / n);
+          const lo = Math.max(6, target - tol);
+          const hi = Math.min(len - 7, target + tol);
+          let bestPos = -1, bestRatio = 0;
+          for (let i = lo; i <= hi; i++) {
+            let nSum = 0, nCnt = 0;
+            for (let d = Math.max(2, i - 8); d <= Math.min(len - 3, i + 8); d++) {
+              if (Math.abs(d - i) >= 3) { nSum += diffs[d]; nCnt++; }
+            }
+            const neighborAvg = Math.max(2, nCnt ? nSum / nCnt : 12);
+            const ratio = diffs[i] / neighborAvg;
+            const minDiff = n >= 3 ? 30 : 46;
+            const minRatio = n >= 3 ? 2.15 : 3.2;
+            if (diffs[i] > minDiff && ratio > minRatio && ratio > bestRatio) {
+              bestRatio = ratio;
+              bestPos = i;
+            }
+          }
+          if (bestPos < 0) { ok = false; break; }
+          cuts.push(bestPos);
+          scoreSum += bestRatio;
+        }
+        if (ok && cuts.length === n - 1) {
+          const totalScore = scoreSum + n * 1.4;
+          if (totalScore > bestScore) { bestScore = totalScore; bestCuts = cuts; }
+        }
+      }
+      return bestCuts;
+    }
+
+    const vSeams = findBestGridSeams(false);
+    const hSeams = findBestGridSeams(true);
+    if (vSeams.length || hSeams.length) {
+      const xs = [0, ...vSeams, sw];
+      const ys = [0, ...hSeams, sh];
+      const candidate = [];
+      for (let yi = 0; yi < ys.length - 1; yi++) {
+        for (let xi = 0; xi < xs.length - 1; xi++) {
+          candidate.push({ left: xs[xi], top: ys[yi], right: xs[xi + 1], bottom: ys[yi + 1] });
+        }
+      }
+      if (candidate.length >= 2) smallRects = candidate;
+    }
+  }
+
+  if (smallRects.length < 2) {
+    return [{ id: uid(), name: file.name, dataUrl, moodHint: "AUTO", fromCollage: false }];
+  }
+
+  const invX = w / sw;
+  const invY = h / sh;
+  const rowTol = Math.max(20, Math.floor(h * 0.08));
+  const fullRects = smallRects
+    .map((r) => ({
+      left: Math.max(0, Math.round(r.left * invX)),
+      top: Math.max(0, Math.round(r.top * invY)),
+      right: Math.min(w, Math.round(r.right * invX)),
+      bottom: Math.min(h, Math.round(r.bottom * invY)),
+    }))
+    .filter((r) => (r.right - r.left) >= w * 0.12 && (r.bottom - r.top) >= h * 0.12)
+    .sort((a, b) => (Math.floor(a.top / rowTol) - Math.floor(b.top / rowTol)) || (a.left - b.left))
+    .slice(0, 25);
+
+  if (fullRects.length < 2) {
+    return [{ id: uid(), name: file.name, dataUrl, moodHint: "AUTO", fromCollage: false }];
+  }
+
+  // Render full-res canvas once to trim thin solid border margins inside each panel
+  const srcCanvas = document.createElement("canvas");
+  srcCanvas.width = w;
+  srcCanvas.height = h;
+  const srcCtx = srcCanvas.getContext("2d");
+  srcCtx.drawImage(img, 0, 0, w, h);
 
   const tiles = [];
-  const tileW = Math.floor(w / cols);
-  const tileH = Math.floor(h / rows);
-  for (let r = 0; r < rows; r++) {
-    for (let col = 0; col < cols; col++) {
-      const out = document.createElement("canvas");
-      out.width = tileW;
-      out.height = tileH;
-      out.getContext("2d").drawImage(img, col * tileW, r * tileH, tileW, tileH, 0, 0, tileW, tileH);
-      tiles.push({
-        id: uid(),
-        name: `${file.name} (${tiles.length + 1})`,
-        dataUrl: out.toDataURL("image/jpeg", 0.88),
-        moodHint: "AUTO",
-      });
-    }
-  }
+  fullRects.forEach((r) => {
+    const rw = r.right - r.left;
+    const rh = r.bottom - r.top;
+    const trimX = Math.max(2, Math.floor(rw * 0.02));
+    const trimY = Math.max(2, Math.floor(rh * 0.02));
+    const cw = Math.max(32, rw - trimX * 2);
+    const ch = Math.max(32, rh - trimY * 2);
+
+    const out = document.createElement("canvas");
+    out.width = cw;
+    out.height = ch;
+    out.getContext("2d").drawImage(srcCanvas, r.left + trimX, r.top + trimY, cw, ch, 0, 0, cw, ch);
+    tiles.push({
+      id: uid(),
+      name: `${file.name} (${tiles.length + 1})`,
+      dataUrl: out.toDataURL("image/jpeg", 0.9),
+      moodHint: "AUTO",
+      fromCollage: true,
+    });
+  });
+
   return tiles;
 }
 
@@ -498,6 +744,7 @@ function previewMusicTone(moodId) {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     const ctx = new AudioCtx();
+    ctx.resume().catch(() => {});
     const freqs = moodId === "SAD" ? [293.66, 349.23, 440]
       : moodId === "TENSE" ? [196, 207.65, 293.66]
       : moodId === "HAPPY" ? [261.63, 329.63, 392, 523.25]
@@ -508,27 +755,260 @@ function previewMusicTone(moodId) {
       osc.type = moodId === "TENSE" ? "sawtooth" : "triangle";
       osc.frequency.value = f;
       gain.gain.setValueAtTime(0.001, ctx.currentTime + idx * 0.14);
-      gain.gain.exponentialRampToValueAtTime(0.12 * state.musicVolume, ctx.currentTime + idx * 0.14 + 0.08);
-      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + idx * 0.14 + 0.45);
+      gain.gain.exponentialRampToValueAtTime(0.24 * Math.max(0.25, state.musicVolume), ctx.currentTime + idx * 0.14 + 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + idx * 0.14 + 0.55);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(ctx.currentTime + idx * 0.14);
-      osc.stop(ctx.currentTime + idx * 0.14 + 0.5);
+      osc.stop(ctx.currentTime + idx * 0.14 + 0.6);
     });
   } catch {}
 }
 
-function previewVoiceSpeech(voice) {
+function getActiveVoiceProfile() {
+  if (state.selectedCustomVoiceId) {
+    const cv = state.customVoices.find((v) => v.id === state.selectedCustomVoiceId);
+    if (cv) {
+      return {
+        isCustom: true,
+        id: cv.id,
+        label: cv.label,
+        dataUrl: cv.dataUrl,
+        preferMale: cv.preferMale !== false,
+        pitch: Number(cv.pitch) || (cv.preferMale !== false ? 0.92 : 1.15),
+        rate: Number(cv.rate) || 0.98,
+        elevenLabsVoiceId: cv.elevenLabsVoiceId || null,
+      };
+    }
+  }
+  const bv = BUILTIN_VOICES.find((v) => v.id === state.selectedVoiceId) || BUILTIN_VOICES[0];
+  return {
+    isCustom: false,
+    id: bv.id,
+    label: bv.name,
+    dataUrl: null,
+    preferMale: bv.preferMale !== false,
+    pitch: bv.pitch,
+    rate: bv.rate,
+    elevenLabsVoiceId: null,
+  };
+}
+
+function pickBrowserSpeechVoice(preferMale) {
+  if (!("speechSynthesis" in window)) return null;
+  const live = window.speechSynthesis.getVoices() || [];
+  const voices = live.length ? live : cachedSpeechVoices;
+  if (!voices.length) return null;
+  const idVoices = voices.filter((v) => /^id|^in|^ms/i.test(v.lang || ""));
+  const pool = idVoices.length ? idVoices : voices;
+  const maleRe = /male|pria|laki|ardi|damar|wibawa|budi|standard-b|standard-c|wavenet-b|wavenet-c|-b$|-c$/i;
+  const femaleRe = /female|wanita|perempuan|gadis|salma|siti|standard-a|standard-d|wavenet-a|wavenet-d|-a$|-d$/i;
+  return (preferMale ? pool.find((v) => maleRe.test(v.name)) : pool.find((v) => femaleRe.test(v.name))) || pool[0];
+}
+
+let activeVoiceClipAudio = null;
+let lastSpokenSceneIndex = -1;
+let lastSpokenProjectId = null;
+
+function stopAllNarrationPlayback() {
+  try {
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  } catch {}
+  if (activeVoiceClipAudio) {
+    try { activeVoiceClipAudio.pause(); activeVoiceClipAudio.currentTime = 0; } catch {}
+    activeVoiceClipAudio = null;
+  }
+  lastSpokenSceneIndex = -1;
+}
+
+function playCustomVoiceSampleClip(profile) {
+  if (!profile?.dataUrl) return false;
+  try {
+    if (activeVoiceClipAudio) {
+      activeVoiceClipAudio.pause();
+      activeVoiceClipAudio.currentTime = 0;
+    }
+    const audio = new Audio(profile.dataUrl);
+    audio.volume = 1.0;
+    activeVoiceClipAudio = audio;
+    audio.play().catch(() => {});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function speakTextWithProfile(text, profile, onDoneCallback = null) {
+  const cleanText = (text || "").trim();
+  if (!cleanText) return false;
   try {
     if ("speechSynthesis" in window) {
+      refreshSpeechVoicesCache();
+      const voices = (window.speechSynthesis.getVoices() || []).concat(cachedSpeechVoices);
+      if (voices.length === 0 && profile?.dataUrl) {
+        // Fallback when device browser reports zero TTS voices: play the user's actual narrator voice recording
+        return playCustomVoiceSampleClip(profile);
+      }
       window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(`Halo, saya ${voice.name}. Siap membacakan kisah sejarah Anda.`);
-      u.lang = "id-ID";
-      u.pitch = voice.pitch;
-      u.rate = voice.rate;
+      try { window.speechSynthesis.resume(); } catch {}
+      const u = new SpeechSynthesisUtterance(cleanText);
+      const picked = pickBrowserSpeechVoice(profile?.preferMale !== false);
+      if (picked) {
+        u.voice = picked;
+        u.lang = picked.lang || "id-ID";
+      } else {
+        u.lang = "id-ID";
+      }
+      u.pitch = profile?.pitch || 1.0;
+      u.rate = profile?.rate || 0.98;
+      u.volume = 1.0;
+      if (typeof onDoneCallback === "function") {
+        u.onend = onDoneCallback;
+      }
       window.speechSynthesis.speak(u);
+      return true;
     }
   } catch {}
+  return playCustomVoiceSampleClip(profile);
+}
+
+function resolveSceneIndexAtTimeMs(proj, timeMs) {
+  const scenes = proj?.scenes || [];
+  if (!scenes.length) return -1;
+  const durs = proj.sceneDurationsMs && proj.sceneDurationsMs.length === scenes.length
+    ? proj.sceneDurationsMs
+    : scenes.map((s) => Number(s.durationMs) || 4000);
+  let acc = 0;
+  for (let i = 0; i < durs.length; i++) {
+    if (timeMs < acc + durs[i] || i === durs.length - 1) return i;
+    acc += durs[i];
+  }
+  return scenes.length - 1;
+}
+
+function syncNarrationDuringVideoPlay(videoEl) {
+  const proj = state.activeProject;
+  if (!proj || proj.hasBakedVoiceAudio || !proj.scenes?.length) return;
+  if (lastSpokenProjectId !== proj.id) {
+    lastSpokenProjectId = proj.id;
+    lastSpokenSceneIndex = -1;
+  }
+  const timeMs = Math.max(0, (videoEl.currentTime || 0) * 1000);
+  const scIdx = resolveSceneIndexAtTimeMs(proj, timeMs);
+  if (scIdx >= 0 && scIdx !== lastSpokenSceneIndex) {
+    lastSpokenSceneIndex = scIdx;
+    const sc = proj.scenes[scIdx];
+    const vp = proj.voiceProfile || getActiveVoiceProfile();
+    if (sc?.narration) {
+      speakTextWithProfile(sc.narration, vp);
+    }
+  }
+}
+
+function previewVoiceSpeech(voice) {
+  stopAllNarrationPlayback();
+  speakTextWithProfile(`Halo, saya ${voice.name}. Siap membacakan kisah sejarah Anda di KisahLayar.`, voice);
+}
+
+function previewCustomVoiceEntry(cv) {
+  stopAllNarrationPlayback();
+  if (cv?.dataUrl) {
+    const audio = new Audio(cv.dataUrl);
+    audio.volume = 1.0;
+    activeVoiceClipAudio = audio;
+    audio.play().catch(() => {
+      speakTextWithProfile(`Halo, suara ${cv.label} siap membacakan narasi cerita Anda.`, cv);
+    });
+  } else {
+    speakTextWithProfile(`Halo, suara ${cv?.label || "Narator"} siap membacakan narasi cerita Anda.`, cv);
+  }
+}
+
+async function analyzeAndUpdateWebVoiceEntry(entry) {
+  try {
+    const resp = await fetch(entry.dataUrl);
+    const arrBuf = await resp.arrayBuffer();
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new AudioCtx();
+    const audioBuf = await ctx.decodeAudioData(arrBuf.slice(0));
+    entry.durationSec = Math.max(0.5, audioBuf.duration);
+    try { await ctx.close(); } catch {}
+  } catch {}
+}
+
+async function synthesizeExternalTtsBuffersForJob(job, voiceProfile) {
+  const elKey = state.creditKeys.find((k) => k.active && k.platform === "ElevenLabs" && k.rawKey)?.rawKey;
+  const oaiKey = state.creditKeys.find((k) => k.active && k.platform === "OpenAI" && k.rawKey)?.rawKey;
+  if (!elKey && !oaiKey) return null;
+
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const decodeCtx = new AudioCtx();
+    let voiceId = voiceProfile.elevenLabsVoiceId;
+
+    // Clone custom audio sample on ElevenLabs if needed
+    if (elKey && voiceProfile.isCustom && !voiceId && voiceProfile.dataUrl) {
+      const sampleResp = await fetch(voiceProfile.dataUrl);
+      const sampleBlob = await sampleResp.blob();
+      const form = new FormData();
+      form.append("name", `KisahLayar_${voiceProfile.label}`.slice(0, 40));
+      form.append("description", "Pembaca narasi kiriman KisahLayar");
+      form.append("files", sampleBlob, "sample.mp3");
+      const addResp = await fetch("https://api.elevenlabs.io/v1/voices/add", {
+        method: "POST",
+        headers: { "xi-api-key": elKey },
+        body: form,
+      });
+      if (addResp.ok) {
+        const added = await addResp.json();
+        voiceId = added.voice_id || null;
+        if (voiceId) {
+          const found = state.customVoices.find((v) => v.id === voiceProfile.id);
+          if (found) found.elevenLabsVoiceId = voiceId;
+        }
+      }
+    }
+
+    const buffers = [];
+    for (const sc of job.scenes) {
+      let resp;
+      if (elKey) {
+        const targetVoiceId = voiceId || "EXAVITQu4vr4xnSDxMaL";
+        resp = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${targetVoiceId}`, {
+          method: "POST",
+          headers: {
+            "xi-api-key": elKey,
+            "Content-Type": "application/json",
+            "Accept": "audio/mpeg",
+          },
+          body: JSON.stringify({ text: sc.narration, model_id: "eleven_multilingual_v2" }),
+        });
+      } else {
+        resp = await fetch("https://api.openai.com/v1/audio/speech", {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${oaiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model: "tts-1",
+            input: sc.narration,
+            voice: voiceProfile.preferMale ? "onyx" : "nova",
+            response_format: "mp3",
+          }),
+        });
+      }
+      if (!resp.ok) throw new Error(`TTS HTTP ${resp.status}`);
+      const ab = await resp.arrayBuffer();
+      const decoded = await decodeCtx.decodeAudioData(ab.slice(0));
+      buffers.push(decoded);
+    }
+    try { await decodeCtx.close(); } catch {}
+    return buffers;
+  } catch (e) {
+    console.warn("External TTS fallback to browser speech:", e?.message);
+    return null;
+  }
 }
 
 async function generateVideosNow() {
@@ -544,6 +1024,10 @@ async function generateVideosNow() {
     return;
   }
 
+  stopAllNarrationPlayback();
+  refreshSpeechVoicesCache();
+  // Create/resume AudioContext immediately inside the click user-gesture before any async awaits
+  const gestureAudioCtx = createOrResumeAudioContext();
   state.promptInput = prompt;
   state.isGenerating = true;
   renderTopBar();
@@ -559,6 +1043,8 @@ async function generateVideosNow() {
     const draft = state.scriptDraft || buildStoryDraft(prompt, state.targetVideoCount);
     state.scriptDraft = draft;
     renderScriptDraft();
+
+    const voiceProfile = getActiveVoiceProfile();
 
     const loadedImgs = [];
     for (const item of state.importedMedia) {
@@ -581,16 +1067,22 @@ async function generateVideosNow() {
       titleEl.textContent = isSeparate
         ? `Merakit Video ${j + 1}/${jobs.length}`
         : `Merakit Video Komplit (${job.scenes.length} Adegan)`;
-      detailEl.textContent = job.scenes[0]?.narration?.slice(0, 56) || draft.title;
+      detailEl.textContent = `Suara ${voiceProfile.label}: ${job.scenes[0]?.narration?.slice(0, 48) || draft.title}`;
 
       const basePct = j / jobs.length;
       const stepWeight = 1 / jobs.length;
 
-      const rendered = await renderJobToWebmAndGif(job, loadedImgs, (p) => {
-        const total = Math.round((basePct + p * stepWeight) * 100);
-        barEl.style.width = `${total}%`;
-        pctEl.textContent = `${total}%`;
-      });
+      const rendered = await renderJobToWebmAndGif(
+        job,
+        loadedImgs,
+        voiceProfile,
+        (p) => {
+          const total = Math.round((basePct + p * stepWeight) * 100);
+          barEl.style.width = `${total}%`;
+          pctEl.textContent = `${total}%`;
+        },
+        j === 0 ? gestureAudioCtx : null
+      );
 
       const proj = {
         id: uid(),
@@ -599,6 +1091,11 @@ async function generateVideosNow() {
         templateId: state.selectedTemplateId,
         aspectRatio: state.aspectRatio,
         durationMs: rendered.durationMs,
+        sceneMs: rendered.sceneMs,
+        sceneDurationsMs: rendered.sceneDurationsMs,
+        scenes: job.scenes,
+        voiceProfile,
+        hasBakedVoiceAudio: rendered.hasBakedVoiceAudio,
         videoUrl: rendered.videoUrl,
         videoBlob: rendered.videoBlob,
         gifUrl: rendered.gifUrl,
@@ -614,11 +1111,12 @@ async function generateVideosNow() {
 
     showToast(
       results.length > 1
-        ? `${results.length} Video Terpisah siap diputar!`
-        : "Video Komplit + GIF berhasil dirakit!"
+        ? `${results.length} Video Terpisah siap diputar dengan suara ${voiceProfile.label}!`
+        : `Video Komplit + GIF siap diputar dengan suara ${voiceProfile.label}!`
     );
   } catch (err) {
     console.error("Generate error:", err);
+    try { await gestureAudioCtx?.close(); } catch {}
     showToast("Gagal merakit video: " + (err?.message || "Coba lagi"));
   } finally {
     overlay.classList.add("hidden");
@@ -627,7 +1125,7 @@ async function generateVideosNow() {
   }
 }
 
-async function renderJobToWebmAndGif(job, loadedImgs, onProgress) {
+async function renderJobToWebmAndGif(job, loadedImgs, voiceProfile, onProgress, preUnlockedAudioCtx = null) {
   const width = state.aspectRatio === "9:16" ? 540 : 960;
   const height = state.aspectRatio === "9:16" ? 960 : 540;
   const canvas = document.createElement("canvas");
@@ -636,26 +1134,77 @@ async function renderJobToWebmAndGif(job, loadedImgs, onProgress) {
   const ctx = canvas.getContext("2d");
 
   const template = TEMPLATES.find((t) => t.id === state.selectedTemplateId) || TEMPLATES[0];
-  const sceneMs = 2200; // fast crisp web render per scene
-  const totalMs = job.scenes.length * sceneMs;
+
+  // Try real ElevenLabs / OpenAI speech buffers if API key configured
+  const externalVoiceBuffers = await synthesizeExternalTtsBuffersForJob(job, voiceProfile);
+  const hasBakedVoiceAudio = !!(externalVoiceBuffers && externalVoiceBuffers.length === job.scenes.length);
+
+  // Use generous per-scene timing so spoken narration fits comfortably
+  const sceneDurationsMs = job.scenes.map((sc, idx) => {
+    if (hasBakedVoiceAudio && externalVoiceBuffers[idx]) {
+      return Math.max(2400, Math.round(externalVoiceBuffers[idx].duration * 1000) + 400);
+    }
+    const wordCount = (sc.narration || "").split(/\s+/).filter(Boolean).length;
+    return Math.min(7500, Math.max(3600, Math.round((wordCount / 2.6) * 1000)));
+  });
+  const totalMs = sceneDurationsMs.reduce((a, b) => a + b, 0);
   const fps = 20;
   const totalFrames = Math.max(10, Math.round((totalMs / 1000) * fps));
 
   const stream = canvas.captureStream(fps);
-  const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  const audioCtx = preUnlockedAudioCtx || createOrResumeAudioContext();
+  try { await audioCtx.resume(); } catch {}
   const dest = audioCtx.createMediaStreamDestination();
+  const masterGain = audioCtx.createGain();
+  masterGain.gain.value = 0.95;
+  masterGain.connect(dest);
 
-  // Mix subtle ambient mood music into MediaRecorder stream
+  // Schedule baked voice audio if synthesized via ElevenLabs/OpenAI
+  if (hasBakedVoiceAudio) {
+    let cursorSec = 0.15;
+    externalVoiceBuffers.forEach((buf, idx) => {
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      src.connect(masterGain);
+      src.start(audioCtx.currentTime + cursorSec);
+      cursorSec += sceneDurationsMs[idx] / 1000;
+    });
+  }
+
+  // Schedule rich, audible Nusantara mood soundtrack across scenes
   if (state.musicMood !== "NONE") {
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.type = "triangle";
-    osc.frequency.value = state.musicMood === "SAD" ? 220 : state.musicMood === "TENSE" ? 164.81 : 261.63;
-    gain.gain.value = 0.045 * state.musicVolume;
-    osc.connect(gain);
-    gain.connect(dest);
-    osc.start();
-    setTimeout(() => { try { osc.stop(); } catch {} }, totalMs + 250);
+    const musicGain = audioCtx.createGain();
+    const vol = Math.max(0.18, state.musicVolume * (hasBakedVoiceAudio ? 0.35 : 0.65));
+    musicGain.gain.value = vol;
+    musicGain.connect(masterGain);
+
+    let offsetSec = 0;
+    job.scenes.forEach((sc, idx) => {
+      const durSec = sceneDurationsMs[idx] / 1000;
+      const mood = state.musicMood === "AUTO" ? sc.mood : state.musicMood;
+      const chord = mood === "SAD" ? [220, 261.63, 329.63]
+        : mood === "TENSE" ? [146.83, 174.61, 220]
+        : mood === "HAPPY" ? [261.63, 329.63, 392, 523.25]
+        : mood === "EPIC" ? [196, 293.66, 392]
+        : [174.61, 220, 261.63, 329.63];
+
+      chord.forEach((freq, noteIdx) => {
+        const osc = audioCtx.createOscillator();
+        const noteGain = audioCtx.createGain();
+        osc.type = mood === "TENSE" ? "sawtooth" : "triangle";
+        osc.frequency.value = freq;
+        const startT = audioCtx.currentTime + offsetSec + noteIdx * 0.18;
+        const endT = audioCtx.currentTime + offsetSec + durSec;
+        noteGain.gain.setValueAtTime(0.001, startT);
+        noteGain.gain.exponentialRampToValueAtTime(0.28 / chord.length, startT + 0.18);
+        noteGain.gain.exponentialRampToValueAtTime(0.001, Math.max(startT + 0.25, endT));
+        osc.connect(noteGain);
+        noteGain.connect(musicGain);
+        osc.start(startT);
+        osc.stop(Math.max(startT + 0.3, endT + 0.05));
+      });
+      offsetSec += durSec;
+    });
   }
 
   const combinedStream = new MediaStream([
@@ -663,7 +1212,7 @@ async function renderJobToWebmAndGif(job, loadedImgs, onProgress) {
     ...dest.stream.getAudioTracks(),
   ]);
 
-  const mimeType = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]
+  const mimeType = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"]
     .find((m) => MediaRecorder.isTypeSupported(m)) || "";
 
   const recorder = mimeType
@@ -681,20 +1230,21 @@ async function renderJobToWebmAndGif(job, loadedImgs, onProgress) {
 
   recorder.start(150);
 
-  const gifSnapshotFrames = [];
-  const gifCaptureStride = Math.max(1, Math.floor(totalFrames / 8));
-
   for (let f = 0; f < totalFrames; f++) {
     const elapsedMs = (f / fps) * 1000;
-    const scIdx = Math.min(job.scenes.length - 1, Math.floor(elapsedMs / sceneMs));
+    let accMs = 0;
+    let scIdx = 0;
+    for (let s = 0; s < sceneDurationsMs.length; s++) {
+      if (elapsedMs < accMs + sceneDurationsMs[s] || s === sceneDurationsMs.length - 1) {
+        scIdx = s;
+        break;
+      }
+      accMs += sceneDurationsMs[s];
+    }
     const sc = job.scenes[scIdx];
-    const localProgress = (elapsedMs % sceneMs) / sceneMs;
+    const localProgress = Math.min(1, Math.max(0, (elapsedMs - accMs) / sceneDurationsMs[scIdx]));
 
     drawSceneFrame(ctx, width, height, template, sc, loadedImgs[scIdx % Math.max(1, loadedImgs.length)], localProgress);
-
-    if (f % gifCaptureStride === 0 && gifSnapshotFrames.length < 8) {
-      gifSnapshotFrames.push(canvas);
-    }
 
     onProgress(f / totalFrames);
     await new Promise((r) => setTimeout(r, 1000 / fps));
@@ -706,12 +1256,19 @@ async function renderJobToWebmAndGif(job, loadedImgs, onProgress) {
 
   const videoBlob = new Blob(chunks, { type: mimeType || "video/webm" });
   const videoUrl = URL.createObjectURL(videoBlob);
-
-  // Build crisp downloadable animated preview image / GIF fallback frame
   const gifBlob = await canvasToPngOrGifBlob(canvas);
   const gifUrl = URL.createObjectURL(gifBlob);
 
-  return { videoBlob, videoUrl, gifBlob, gifUrl, durationMs: totalMs };
+  return {
+    videoBlob,
+    videoUrl,
+    gifBlob,
+    gifUrl,
+    durationMs: totalMs,
+    sceneMs: sceneDurationsMs[0] || 4000,
+    sceneDurationsMs,
+    hasBakedVoiceAudio,
+  };
 }
 
 function canvasToPngOrGifBlob(canvas) {
@@ -888,15 +1445,18 @@ function openQrisModal() {
   const imgBox = document.getElementById("qrisImageContainer");
   const imgEl = document.getElementById("qrisModalImage");
   const emptyNotice = document.getElementById("qrisEmptyNotice");
+  const emptyAdminWrap = document.getElementById("qrisEmptyAdminUploadWrap");
   if (cfg.qrisImageBase64) {
     imgEl.src = cfg.qrisImageBase64.startsWith("data:")
       ? cfg.qrisImageBase64
       : `data:image/jpeg;base64,${cfg.qrisImageBase64}`;
     imgBox.classList.remove("hidden");
     emptyNotice.classList.add("hidden");
+    if (emptyAdminWrap) emptyAdminWrap.classList.add("hidden");
   } else {
     imgBox.classList.add("hidden");
     emptyNotice.classList.remove("hidden");
+    if (emptyAdminWrap) emptyAdminWrap.classList.toggle("hidden", !isSuperAdmin());
   }
 
   modal.classList.add("open");
@@ -996,7 +1556,10 @@ function renderPreviewCanvas() {
   if (state.activeProject && state.activeProject.videoUrl) {
     canvas.classList.add("hidden");
     videoEl.classList.remove("hidden");
+    videoEl.muted = false;
+    videoEl.volume = 1.0;
     if (videoEl.src !== state.activeProject.videoUrl) {
+      stopAllNarrationPlayback();
       videoEl.src = state.activeProject.videoUrl;
     }
   } else {
@@ -1087,27 +1650,50 @@ function renderQuickPanel() {
   panel.classList.remove("hidden");
 
   if (tool === "VOICE") {
+    const curProfile = getActiveVoiceProfile();
     panel.innerHTML = `
       <div class="row-between card-row-between">
-        <strong style="color:var(--primary);">🎙 Pilihan Suara Narator</strong>
-        <label class="btn btn-emerald" style="min-height:32px;padding:4px 10px;cursor:pointer;">
-          + Kirim Suara Sendiri
-          <input type="file" id="uploadVoiceInput" accept="audio/*" class="hidden" />
-        </label>
+        <strong style="color:var(--primary);">🎙 Pembaca Narasi (${state.customVoices.length + BUILTIN_VOICES.length})</strong>
+        <div class="row-gap" style="gap:6px;">
+          <button class="btn btn-soft" style="min-height:32px;padding:4px 9px;font-size:10.5px;" id="testNarrationSentenceBtn" type="button">
+            🗣 Tes Baca
+          </button>
+          <label class="btn btn-emerald" style="min-height:32px;padding:4px 10px;cursor:pointer;">
+            + Kirim Suara
+            <input type="file" id="uploadVoiceInput" accept="audio/*" multiple class="hidden" />
+          </label>
+        </div>
       </div>
+      <div class="muted" style="font-size:10.5px;">Suara aktif: <strong>${curProfile.label}</strong> (${curProfile.preferMale ? "Laki-laki" : "Perempuan"})</div>
       <div id="customVoicesChips" class="chips-row"></div>
       <div id="builtinVoicesRow" class="chips-row"></div>
     `;
+    document.getElementById("testNarrationSentenceBtn").onclick = () => {
+      const p = getActiveVoiceProfile();
+      const sampleText = `${state.promptInput || "Malin Kundang"}. Inilah pembacaan narasi menggunakan suara ${p.label}.`;
+      speakTextWithProfile(sampleText, p);
+      showToast(`Membacakan contoh narasi dengan profil "${p.label}"`);
+    };
     document.getElementById("uploadVoiceInput").onchange = async (e) => {
-      const f = e.target.files?.[0];
-      if (!f) return;
-      const dataUrl = await readFileAsDataUrl(f);
-      const entry = { id: uid(), label: f.name.replace(/\.[^.]+$/, "").slice(0, 26), dataUrl };
-      state.customVoices.push(entry);
-      state.selectedCustomVoiceId = entry.id;
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      for (const f of files) {
+        const dataUrl = await readFileAsDataUrl(f);
+        const entry = {
+          id: uid(),
+          label: f.name.replace(/\.[^.]+$/, "").slice(0, 28),
+          dataUrl,
+          preferMale: true,
+          pitch: 0.94,
+          rate: 0.98,
+        };
+        analyzeAndUpdateWebVoiceEntry(entry);
+        state.customVoices.unshift(entry);
+        state.selectedCustomVoiceId = entry.id;
+      }
       renderQuickToolbar();
       renderQuickPanel();
-      showToast(`Suara "${entry.label}" siap dipakai untuk narasi!`);
+      showToast(`${files.length} suara kiriman siap sebagai pembaca narasi!`);
     };
 
     const customWrap = document.getElementById("customVoicesChips");
@@ -1118,7 +1704,7 @@ function renderQuickPanel() {
       b.textContent = `🎤 ${cv.label}`;
       b.onclick = () => {
         state.selectedCustomVoiceId = cv.id;
-        new Audio(cv.dataUrl).play().catch(() => {});
+        previewCustomVoiceEntry(cv);
         renderQuickToolbar();
         renderQuickPanel();
       };
@@ -1274,11 +1860,21 @@ function renderQuickPanel() {
     document.getElementById("gifMoodSwitch").onchange = (e) => { state.animateImagesAsGif = e.target.checked; renderAll(); };
     document.getElementById("uploadCollageInput").onchange = async (e) => {
       const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      let addedCount = 0;
+      let splitCollageCount = 0;
       for (const f of files) {
         const tiles = await autoSplitCollageFile(f);
+        if (tiles.length > 1) splitCollageCount += tiles.length;
+        addedCount += tiles.length;
         state.importedMedia.push(...tiles);
       }
-      showToast(`${state.importedMedia.length} gambar adegan siap disesuaikan dengan alur cerita.`);
+      e.target.value = "";
+      if (splitCollageCount > 1) {
+        showToast(`Kolase berhasil dipotong menjadi ${splitCollageCount} panel! Total ${state.importedMedia.length} gambar siap.`);
+      } else {
+        showToast(`${addedCount} gambar ditambahkan (${state.importedMedia.length} total).`);
+      }
       renderAll();
     };
     document.getElementById("sendPromptGeminiBtn").onclick = async () => {
@@ -1321,12 +1917,19 @@ function renderActiveResultBox() {
   const box = document.getElementById("activeResultBox");
   const switcher = document.getElementById("batchSwitcherRow");
   const dlAll = document.getElementById("downloadAllBatchBtn");
+  const statusEl = document.getElementById("activeNarratorStatusLabel");
 
   if (!state.activeProject) {
     box.classList.add("hidden");
     return;
   }
   box.classList.remove("hidden");
+  const vp = state.activeProject.voiceProfile || getActiveVoiceProfile();
+  if (statusEl) {
+    statusEl.textContent = state.activeProject.hasBakedVoiceAudio
+      ? `🔊 Suara kloning aktif: ${vp.label}`
+      : `🔊 Pembaca narasi: ${vp.label}`;
+  }
 
   if (state.batchProjects.length > 1) {
     switcher.classList.remove("hidden");
@@ -1841,6 +2444,7 @@ function bindEvents() {
       state.creditKeys.push({
         id: uid(),
         platform: plat,
+        rawKey: line,
         masked: line.length > 8 ? `${line.slice(0, 4)}••••${line.slice(-4)}` : "••••",
         credits: 50,
         active: true,
@@ -1954,6 +2558,74 @@ function bindEvents() {
     document.getElementById("adminMemberNoteInput").value = "";
     showToast(`Anggota ${email} disimpan.`);
   };
+
+  // Inline QRIS upload directly from the popup for Super Admin
+  const inlineQrisInput = document.getElementById("qrisInlineAdminUploadInput");
+  if (inlineQrisInput) {
+    inlineQrisInput.onchange = async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      const rawUrl = await readFileAsDataUrl(f);
+      const img = await loadImage(rawUrl);
+      const maxDim = 480;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * scale);
+      c.height = Math.round(img.height * scale);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      const compactDataUrl = c.toDataURL("image/jpeg", 0.8);
+      const rawBase64 = compactDataUrl.split(",")[1] || "";
+      state.appConfig.qrisImageBase64 = rawBase64;
+      saveLocal("kl_cached_app_config", state.appConfig);
+      await saveAdminConfigToFirestore({ qrisImageBase64: rawBase64 });
+      openQrisModal();
+      renderSettingsAccountAndAdmin();
+    };
+  }
+
+  // Video player synchronized narration speech & replay button
+  const previewVideoEl = document.getElementById("previewVideoPlayer");
+  if (previewVideoEl) {
+    previewVideoEl.addEventListener("play", () => {
+      previewVideoEl.muted = false;
+      previewVideoEl.volume = 1.0;
+      lastSpokenSceneIndex = -1;
+      syncNarrationDuringVideoPlay(previewVideoEl);
+    });
+    previewVideoEl.addEventListener("timeupdate", () => {
+      if (!previewVideoEl.paused && !previewVideoEl.ended) {
+        syncNarrationDuringVideoPlay(previewVideoEl);
+      }
+    });
+    previewVideoEl.addEventListener("seeked", () => {
+      lastSpokenSceneIndex = -1;
+      if (!previewVideoEl.paused) {
+        syncNarrationDuringVideoPlay(previewVideoEl);
+      }
+    });
+    previewVideoEl.addEventListener("pause", () => stopAllNarrationPlayback());
+    previewVideoEl.addEventListener("ended", () => stopAllNarrationPlayback());
+  }
+
+  const replayNarrationBtn = document.getElementById("replayNarrationVoiceBtn");
+  if (replayNarrationBtn) {
+    replayNarrationBtn.onclick = () => {
+      const proj = state.activeProject;
+      if (!proj?.scenes?.length) return;
+      stopAllNarrationPlayback();
+      const vp = proj.voiceProfile || getActiveVoiceProfile();
+      const fullScript = proj.scenes.map((s) => s.narration).filter(Boolean).join(" ");
+      speakTextWithProfile(fullScript, vp);
+      showToast(`Membacakan narasi dengan suara ${vp.label}...`);
+    };
+  }
+
+  refreshSpeechVoicesCache();
+  try {
+    if ("speechSynthesis" in window && "onvoiceschanged" in window.speechSynthesis) {
+      window.speechSynthesis.onvoiceschanged = refreshSpeechVoicesCache;
+    }
+  } catch {}
 }
 
 initCaptionDragGesture();

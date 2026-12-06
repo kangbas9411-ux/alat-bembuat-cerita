@@ -112,6 +112,7 @@ class ModularNarrationTtsAdapter(
                 config = config,
                 customVoice = selectedCustom,
                 outputWavFile = outputWavFile,
+                sceneIndex = sceneIndex,
             )
         }
 
@@ -179,6 +180,7 @@ class ModularNarrationTtsAdapter(
         config: LocalApiConfig,
         customVoice: CustomVoiceEntry,
         outputWavFile: File,
+        sceneIndex: Int = 0,
     ): TtsSynthesisResult {
         var clonedId = customVoice.elevenLabsClonedVoiceId
         var newlyClonedId: String? = null
@@ -234,30 +236,43 @@ class ModularNarrationTtsAdapter(
         } else {
             NarrationVoiceOption.KISAH_HANGAT
         }
-        val outcome = withTimeoutOrNull(18_000L) {
+        var outcome = withTimeoutOrNull(18_000L) {
             runAndroidTtsToFile(
                 text = text,
                 voiceOption = baseVoice,
                 outputFile = outputWavFile,
                 speechRateOverride = customVoice.speechPaceFactor.coerceIn(0.80f, 1.16f),
                 neutralPitch = true,
+                allowVoiceOverride = true,
             )
         } ?: AndroidTtsSynthOutcome(success = false, matchedNativeGender = false)
+
+        // Retry with engine default voice & fallback pitch if strict voice selection errored on device
+        if (!outcome.success || !outputWavFile.exists() || outputWavFile.length() <= 44L) {
+            outcome = withTimeoutOrNull(14_000L) {
+                runAndroidTtsToFile(
+                    text = text,
+                    voiceOption = baseVoice,
+                    outputFile = outputWavFile,
+                    speechRateOverride = customVoice.speechPaceFactor.coerceIn(0.80f, 1.16f),
+                    neutralPitch = true,
+                    allowVoiceOverride = false,
+                )
+            } ?: AndroidTtsSynthOutcome(success = false, matchedNativeGender = false)
+        }
 
         if (outcome.success && outputWavFile.exists() && outputWavFile.length() > 44L) {
             val measuredTtsF0 = estimateMedianF0Hz(outputWavFile)
                 ?: if (outcome.matchedNativeGender && customVoice.preferMale) 128f else 208f
             val shiftFactor = (customVoice.medianF0Hz / measuredTtsF0).coerceIn(0.60f, 1.45f)
-            if (abs(shiftFactor - 1.0f) > 0.04f || abs(customVoice.warmthScore - 0.5f) > 0.12f) {
-                runCatching {
-                    applyCustomAcousticTransferToWav(
-                        wavFile = outputWavFile,
-                        shiftFactor = shiftFactor,
-                        warmthScore = customVoice.warmthScore,
-                    )
-                }.onFailure { err ->
-                    Log.w(TAG, "Custom voice acoustic transfer failed, keeping clean TTS WAV", err)
-                }
+            runCatching {
+                applyCustomAcousticTransferToWav(
+                    wavFile = outputWavFile,
+                    shiftFactor = shiftFactor,
+                    warmthScore = customVoice.warmthScore,
+                )
+            }.onFailure { err ->
+                Log.w(TAG, "Custom voice acoustic transfer failed, keeping clean TTS WAV", err)
             }
             val dur = readWavDurationMs(outputWavFile).coerceAtLeast(targetDurationMs)
             return TtsSynthesisResult(
@@ -269,14 +284,32 @@ class ModularNarrationTtsAdapter(
             )
         }
 
-        // Device/emulator has no TTS voice pack at all: keep synchronized silent track rather than looping unrelated clip
+        // 3. Fallback when emulator/device has zero offline TTS engines: embed clean opening sample + silence padding (never dead silent opening)
+        val sourceWav = File(customVoice.audioFilePath)
+        if (sceneIndex == 0 && sourceWav.exists() && sourceWav.length() > 44L) {
+            runCatching {
+                writeSingleIntroSamplePaddedWav(
+                    sourceWav = sourceWav,
+                    targetDurationMs = targetDurationMs,
+                    outputWavFile = outputWavFile,
+                )
+                return TtsSynthesisResult(
+                    wavFile = outputWavFile,
+                    usedFallback = true,
+                    providerLabel = "Sambutan Suara Asli + Musik (${customVoice.label})",
+                    durationMs = targetDurationMs,
+                    notice = "TTS teks perangkat tidak aktif; suara sambutan asli \"${customVoice.label}\" disisipkan di pembukaan (tambahkan kunci ElevenLabs untuk kloning narasi penuh).",
+                )
+            }
+        }
+
         writeSilentWav(outputWavFile, durationMs = targetDurationMs, sampleRate = 44100)
         return TtsSynthesisResult(
             wavFile = outputWavFile,
             usedFallback = true,
-            providerLabel = "Mode Hemat (Audio Senyap Sinkron)",
+            providerLabel = "Mode Hemat (Tanpa TTS Offline)",
             durationMs = targetDurationMs,
-            notice = "Mesin TTS perangkat tidak tersedia di emulator untuk membacakan narasi dengan profil \"${customVoice.label}\"; MP4 dirakit dengan trek sinkron.",
+            notice = "Mesin TTS perangkat tidak tersedia untuk membacakan \"${customVoice.label}\"; pasang paket Bahasa Indonesia Google TTS atau tambahkan kunci ElevenLabs.",
         )
     }
 
@@ -612,42 +645,48 @@ class ModularNarrationTtsAdapter(
         option: NarrationVoiceOption,
         speechRateOverride: Float? = null,
         neutralPitch: Boolean = false,
+        allowVoiceOverride: Boolean = true,
     ): Boolean {
         val idLocale = Locale.Builder().setLanguage("id").setRegion("ID").build()
         val idRes = tts.setLanguage(idLocale)
         if (idRes == TextToSpeech.LANG_MISSING_DATA || idRes == TextToSpeech.LANG_NOT_SUPPORTED) {
-            tts.setLanguage(Locale.getDefault())
+            val malayRes = tts.setLanguage(Locale.Builder().setLanguage("ms").setRegion("MY").build())
+            if (malayRes == TextToSpeech.LANG_MISSING_DATA || malayRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+                tts.setLanguage(Locale.getDefault())
+            }
         }
 
         var matchedNativeGender = !option.preferMale
-        runCatching {
-            val candidates = tts.voices.orEmpty().filter { v ->
-                v.locale.language.equals("id", ignoreCase = true) ||
-                    v.locale.language.equals("in", ignoreCase = true)
-            }
-            if (candidates.isNotEmpty()) {
-                if (option.preferMale) {
-                    val maleCandidates = candidates.filter { isExplicitMaleVoice(it) }
-                    val bestMale = maleCandidates.firstOrNull { !it.isNetworkConnectionRequired }
-                        ?: maleCandidates.firstOrNull()
-                    if (bestMale != null) {
-                        tts.voice = bestMale
-                        matchedNativeGender = true
+        if (allowVoiceOverride) {
+            runCatching {
+                val candidates = tts.voices.orEmpty().filter { v ->
+                    v.locale.language.equals("id", ignoreCase = true) ||
+                        v.locale.language.equals("in", ignoreCase = true)
+                }
+                if (candidates.isNotEmpty()) {
+                    if (option.preferMale) {
+                        val maleCandidates = candidates.filter { isExplicitMaleVoice(it) }
+                        val bestMale = maleCandidates.firstOrNull { !it.isNetworkConnectionRequired }
+                            ?: maleCandidates.firstOrNull()
+                        if (bestMale != null) {
+                            tts.voice = bestMale
+                            matchedNativeGender = true
+                        } else {
+                            val fallbackVoice = candidates.firstOrNull { !it.isNetworkConnectionRequired && !isExplicitFemaleVoice(it) }
+                                ?: candidates.firstOrNull { !it.isNetworkConnectionRequired }
+                                ?: candidates.first()
+                            tts.voice = fallbackVoice
+                            matchedNativeGender = false
+                        }
                     } else {
-                        val fallbackVoice = candidates.firstOrNull { !it.isNetworkConnectionRequired && !isExplicitFemaleVoice(it) }
-                            ?: candidates.firstOrNull { !it.isNetworkConnectionRequired }
+                        val femaleCandidates = candidates.filter { isExplicitFemaleVoice(it) }
+                        val bestFemale = femaleCandidates.firstOrNull { !it.isNetworkConnectionRequired }
+                            ?: femaleCandidates.firstOrNull()
+                            ?: candidates.firstOrNull { !it.isNetworkConnectionRequired && !isExplicitMaleVoice(it) }
                             ?: candidates.first()
-                        tts.voice = fallbackVoice
-                        matchedNativeGender = false
+                        tts.voice = bestFemale
+                        matchedNativeGender = true
                     }
-                } else {
-                    val femaleCandidates = candidates.filter { isExplicitFemaleVoice(it) }
-                    val bestFemale = femaleCandidates.firstOrNull { !it.isNetworkConnectionRequired }
-                        ?: femaleCandidates.firstOrNull()
-                        ?: candidates.firstOrNull { !it.isNetworkConnectionRequired && !isExplicitMaleVoice(it) }
-                        ?: candidates.first()
-                    tts.voice = bestFemale
-                    matchedNativeGender = true
                 }
             }
         }
@@ -669,6 +708,7 @@ class ModularNarrationTtsAdapter(
         outputFile: File,
         speechRateOverride: Float? = null,
         neutralPitch: Boolean = false,
+        allowVoiceOverride: Boolean = true,
     ): AndroidTtsSynthOutcome =
         suspendCancellableCoroutine { cont ->
             var ttsRef: TextToSpeech? = null
@@ -704,7 +744,7 @@ class ModularNarrationTtsAdapter(
                     if (cont.isActive) cont.resume(AndroidTtsSynthOutcome(false, false))
                     return@TextToSpeech
                 }
-                matchedNativeGender = configureAndroidVoice(tts, voiceOption, speechRateOverride, neutralPitch)
+                matchedNativeGender = configureAndroidVoice(tts, voiceOption, speechRateOverride, neutralPitch, allowVoiceOverride)
                 tts.setOnUtteranceProgressListener(listener)
                 val params = Bundle()
                 val res = tts.synthesizeToFile(text, params, outputFile, utteranceId)
@@ -1241,6 +1281,29 @@ class ModularNarrationTtsAdapter(
                 val bytesPerSec = sampleRate.toLong() * channels * (bitsPerSample / 8)
                 (dataBytes * 1000L) / bytesPerSec.coerceAtLeast(1L)
             }.getOrDefault(0L)
+        }
+
+        fun writeSingleIntroSamplePaddedWav(
+            sourceWav: File,
+            targetDurationMs: Long,
+            outputWavFile: File,
+        ) {
+            val (mono, sampleRate) = readWavMonoFloats(sourceWav) ?: run {
+                writeSilentWav(outputWavFile, targetDurationMs, 44100)
+                return
+            }
+            val totalFrames = ((targetDurationMs * sampleRate) / 1000L).toInt().coerceAtLeast(sampleRate)
+            val copyFrames = mono.size.coerceAtMost(totalFrames)
+            val fadeSamples = (sampleRate * 0.04).toInt().coerceIn(64, (copyFrames / 4).coerceAtLeast(64))
+            val outBytes = ByteArray(totalFrames * 2)
+            val bb = ByteBuffer.wrap(outBytes).order(ByteOrder.LITTLE_ENDIAN)
+            for (i in 0 until copyFrames) {
+                var s = mono[i] * 1.15f
+                if (i < fadeSamples) s *= i.toFloat() / fadeSamples.toFloat()
+                if (i > copyFrames - fadeSamples) s *= (copyFrames - i).toFloat() / fadeSamples.toFloat()
+                bb.putShort(s.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort())
+            }
+            writePcm16Wav(outputWavFile, outBytes, sampleRate, 1)
         }
 
         fun writeSilentWav(outputFile: File, durationMs: Long, sampleRate: Int = 44100) {
