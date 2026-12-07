@@ -86,7 +86,22 @@ const MUSIC_MOODS = [
   { id: "NONE", label: "Tanpa Musik", badge: "Off", desc: "Hanya suara narasi murni" },
 ];
 
-const CAPTION_COLORS = ["#FFF7E6", "#E8B84E", "#2FD383", "#8AE3FF", "#FF9A9E", "#FFFFFF"];
+const CAPTION_COLORS = [
+  { hex: "#FFF7E6", label: "Gading" },
+  { hex: "#FFFFFF", label: "Putih" },
+  { hex: "#000000", label: "Hitam" },
+  { hex: "#222222", label: "Abu Gelap" },
+  { hex: "#FFD54F", label: "Emas" },
+  { hex: "#FF8A65", label: "Senja" },
+  { hex: "#FF5252", label: "Merah" },
+  { hex: "#FF80AB", label: "Coral" },
+  { hex: "#2FD383", label: "Hijau" },
+  { hex: "#4FC3F7", label: "Biru" },
+  { hex: "#B388FF", label: "Ungu" },
+];
+const CLONED_ELEVEN_KEY_STORE = "kl_cloned_eleven_ids";
+const SAVED_CAPTION_STYLE = loadLocal("kl_caption_style", {});
+const SAVED_CLONED_ELEVEN_IDS = loadLocal(CLONED_ELEVEN_KEY_STORE, {});
 const PLATFORMS = [
   { id: "KIE_AI", label: "Kie.ai" },
   { id: "VIDOGRID", label: "VidoGrid" },
@@ -125,22 +140,25 @@ const state = {
   activeQuickTool: null,
   promptInput: "Malin Kundang",
   selectedTemplateId: "sinematik",
-  selectedVoiceId: "NARATOR_WIBAWA",
-  selectedCustomVoiceId: "bundled_suaraku_utama",
-  customVoices: BUNDLED_CUSTOM_VOICES.map((v) => ({ ...v })), // { id, label, dataUrl, preferMale, pitch, rate, medianF0Hz }
+  selectedVoiceId: loadLocal("kl_selected_voice_id", "NARATOR_WIBAWA"),
+  selectedCustomVoiceId: loadLocal("kl_selected_custom_voice_id", "bundled_suaraku_utama"),
+  customVoices: BUNDLED_CUSTOM_VOICES.map((v) => ({
+    ...v,
+    elevenLabsVoiceId: SAVED_CLONED_ELEVEN_IDS[v.id] || v.elevenLabsVoiceId || null,
+  })), // { id, label, dataUrl, preferMale, pitch, rate, medianF0Hz }
   aspectRatio: "16:9",
   animateImagesAsGif: true,
   musicMood: "AUTO",
   musicVolume: 0.28,
   targetVideoCount: 5,
   batchOutputMode: "COMBINED_ONE", // COMBINED_ONE | SEPARATE_FIVE
-  captionFont: "Cinzel",
-  captionTextShape: "NORMAL", // NORMAL | BOLD | ITALIC | UPPERCASE
-  captionColor: "#FFF7E6",
-  captionSize: 18,
-  captionBoxStyle: "MINIMAL_SHADOW",
-  captionPosX: 0.5,
-  captionPosY: 0.84,
+  captionFont: SAVED_CAPTION_STYLE.font || "Cinzel",
+  captionTextShape: SAVED_CAPTION_STYLE.textShape || "NORMAL", // NORMAL | BOLD | ITALIC | UPPERCASE
+  captionColor: SAVED_CAPTION_STYLE.color || "#FFF7E6",
+  captionSize: Math.min(32, Math.max(10, Number(SAVED_CAPTION_STYLE.size) || 18)),
+  captionBoxStyle: SAVED_CAPTION_STYLE.boxStyle || "MINIMAL_SHADOW",
+  captionPosX: Math.min(0.98, Math.max(0.02, Number(SAVED_CAPTION_STYLE.posX ?? 0.5))),
+  captionPosY: Math.min(0.98, Math.max(0.02, Number(SAVED_CAPTION_STYLE.posY ?? 0.84))),
   autoSplitCollage: true,
   importedMedia: [], // { id, name, dataUrl, moodHint }
   parsedPromptParts: [], // { index, text, mood, isSelected }
@@ -172,9 +190,212 @@ let auth = null;
 let unsubConfig = null;
 let unsubSelfMembers = null;
 let unsubAdminMembers = null;
+let unsubUserVideos = null;
 let previewAnimFrame = 0;
 let previewDrawSeq = 0;
 let cachedSpeechVoices = [];
+let activeResumeUserId = null;
+
+function getAspectDimensions(ratio) {
+  switch (ratio) {
+    case "9:16":
+      return { stageClass: "portrait", previewW: 405, previewH: 720, renderW: 540, renderH: 960 };
+    case "4:5":
+      return { stageClass: "fb-feed", previewW: 480, previewH: 600, renderW: 720, renderH: 900 };
+    case "1:1":
+      return { stageClass: "square", previewW: 480, previewH: 480, renderW: 720, renderH: 720 };
+    default:
+      return { stageClass: "", previewW: 720, previewH: 405, renderW: 960, renderH: 540 };
+  }
+}
+
+// =========================================================================
+// IndexedDB Persistence (Account-Scoped Projects, Blobs & Resumable Jobs)
+// =========================================================================
+function openKisahWebDb() {
+  return new Promise((resolve, reject) => {
+    if (!("indexedDB" in window)) {
+      reject(new Error("IndexedDB unavailable"));
+      return;
+    }
+    const req = indexedDB.open("KisahLayarWebDB", 1);
+    req.onupgradeneeded = () => {
+      const idb = req.result;
+      if (!idb.objectStoreNames.contains("projects")) {
+        const pStore = idb.createObjectStore("projects", { keyPath: "id" });
+        pStore.createIndex("byUser", "userId", { unique: false });
+      }
+      if (!idb.objectStoreNames.contains("jobs")) {
+        const jStore = idb.createObjectStore("jobs", { keyPath: "jobId" });
+        jStore.createIndex("byUser", "userId", { unique: false });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error("IndexedDB open error"));
+  });
+}
+
+async function idbSaveProject(userId, proj) {
+  if (!userId || !proj?.id) return;
+  try {
+    const idb = await openKisahWebDb();
+    await new Promise((resolve, reject) => {
+      const tx = idb.transaction("projects", "readwrite");
+      const store = tx.objectStore("projects");
+      const cleanRecord = {
+        id: proj.id,
+        userId,
+        firestoreDocId: proj.firestoreDocId || proj.id,
+        title: proj.title || "Kisah Sejarah",
+        prompt: proj.prompt || "",
+        templateId: proj.templateId || "sinematik",
+        aspectRatio: proj.aspectRatio || "16:9",
+        durationMs: Number(proj.durationMs) || 8000,
+        sceneMs: Number(proj.sceneMs) || 4000,
+        sceneDurationsMs: Array.isArray(proj.sceneDurationsMs) ? proj.sceneDurationsMs : [],
+        scenes: Array.isArray(proj.scenes) ? proj.scenes : [],
+        voiceProfile: proj.voiceProfile
+          ? {
+              isCustom: !!proj.voiceProfile.isCustom,
+              id: proj.voiceProfile.id || "",
+              label: proj.voiceProfile.label || "Narator",
+              dataUrl: proj.voiceProfile.dataUrl || null,
+              preferMale: proj.voiceProfile.preferMale !== false,
+              pitch: Number(proj.voiceProfile.pitch) || 1.0,
+              rate: Number(proj.voiceProfile.rate) || 0.98,
+              medianF0Hz: Number(proj.voiceProfile.medianF0Hz) || 145,
+              elevenLabsVoiceId: proj.voiceProfile.elevenLabsVoiceId || null,
+            }
+          : null,
+        hasBakedVoiceAudio: !!proj.hasBakedVoiceAudio,
+        videoBlob: proj.videoBlob instanceof Blob ? proj.videoBlob : null,
+        gifBlob: proj.gifBlob instanceof Blob ? proj.gifBlob : null,
+        createdAt: Number(proj.createdAt) || Date.now(),
+      };
+      store.put(cleanRecord);
+      tx.oncomplete = () => {
+        idb.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        idb.close();
+        reject(tx.error);
+      };
+    });
+  } catch (e) {
+    console.warn("idbSaveProject failed:", e?.message);
+  }
+}
+
+async function idbLoadProjectsForUser(userId) {
+  if (!userId) return [];
+  try {
+    const idb = await openKisahWebDb();
+    return await new Promise((resolve) => {
+      const tx = idb.transaction("projects", "readonly");
+      const idx = tx.objectStore("projects").index("byUser");
+      const req = idx.getAll(userId);
+      req.onsuccess = () => {
+        idb.close();
+        const rows = (req.result || []).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        const hydrated = rows.map((row) => ({
+          ...row,
+          videoUrl: row.videoBlob instanceof Blob ? URL.createObjectURL(row.videoBlob) : (row.videoUrl || ""),
+          gifUrl: row.gifBlob instanceof Blob ? URL.createObjectURL(row.gifBlob) : (row.gifUrl || ""),
+        }));
+        resolve(hydrated);
+      };
+      req.onerror = () => {
+        idb.close();
+        resolve([]);
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+async function idbDeleteProject(id) {
+  if (!id) return;
+  try {
+    const idb = await openKisahWebDb();
+    await new Promise((resolve) => {
+      const tx = idb.transaction("projects", "readwrite");
+      tx.objectStore("projects").delete(id);
+      tx.oncomplete = () => {
+        idb.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        idb.close();
+        resolve();
+      };
+    });
+  } catch {}
+}
+
+async function idbSaveJob(jobRecord) {
+  if (!jobRecord?.jobId || !jobRecord?.userId) return;
+  try {
+    const idb = await openKisahWebDb();
+    await new Promise((resolve) => {
+      const tx = idb.transaction("jobs", "readwrite");
+      tx.objectStore("jobs").put({ ...jobRecord, updatedAt: Date.now() });
+      tx.oncomplete = () => {
+        idb.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        idb.close();
+        resolve();
+      };
+    });
+  } catch {}
+}
+
+async function idbLoadPendingJobsForUser(userId) {
+  if (!userId) return [];
+  try {
+    const idb = await openKisahWebDb();
+    return await new Promise((resolve) => {
+      const tx = idb.transaction("jobs", "readonly");
+      const idx = tx.objectStore("jobs").index("byUser");
+      const req = idx.getAll(userId);
+      req.onsuccess = () => {
+        idb.close();
+        const rows = (req.result || [])
+          .filter((j) => j.status === "RUNNING")
+          .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+        resolve(rows);
+      };
+      req.onerror = () => {
+        idb.close();
+        resolve([]);
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+async function idbDeleteJob(jobId) {
+  if (!jobId) return;
+  try {
+    const idb = await openKisahWebDb();
+    await new Promise((resolve) => {
+      const tx = idb.transaction("jobs", "readwrite");
+      tx.objectStore("jobs").delete(jobId);
+      tx.oncomplete = () => {
+        idb.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        idb.close();
+        resolve();
+      };
+    });
+  } catch {}
+}
 
 function refreshSpeechVoicesCache() {
   try {
@@ -270,26 +491,206 @@ function initFirebase() {
     db = getFirestore(app, FIRESTORE_DB_ID);
 
     onAuthStateChanged(auth, async (user) => {
+      const prevUid = state.currentUser?.uid || null;
       state.currentUser = user;
       if (unsubConfig) { unsubConfig(); unsubConfig = null; }
       if (unsubSelfMembers) { unsubSelfMembers(); unsubSelfMembers = null; }
       if (unsubAdminMembers) { unsubAdminMembers(); unsubAdminMembers = null; }
+      if (unsubUserVideos) { unsubUserVideos(); unsubUserVideos = null; }
       state.memberRecords = [];
       state.adminMembers = [];
 
-      if (user) {
-        await ensureSelfMemberDoc(user);
-        subscribeAppConfig();
-        subscribeSelfMembers(user);
-        if (isSuperAdminEmail(user.email)) {
-          subscribeAdminMembers();
+      if (!user) {
+        activeResumeUserId = null;
+        state.savedProjects = [];
+        state.batchProjects = [];
+        state.activeProject = null;
+        renderAll();
+        return;
+      }
+
+      if (prevUid !== user.uid) {
+        state.savedProjects = [];
+        state.batchProjects = [];
+        state.activeProject = null;
+      }
+
+      await ensureSelfMemberDoc(user);
+      subscribeAppConfig();
+      subscribeSelfMembers(user);
+      subscribeUserVideos(user);
+      if (isSuperAdminEmail(user.email)) {
+        subscribeAdminMembers();
+      }
+
+      // Restore cached local videos & resume any pending generation job for this account
+      const localSaved = await idbLoadProjectsForUser(user.uid);
+      if (localSaved.length) {
+        mergeSavedProjects(localSaved);
+        if (!state.activeProject) {
+          state.activeProject = localSaved.find((p) => !!p.videoUrl) || localSaved[0] || null;
         }
       }
       renderAll();
+      if (activeResumeUserId !== user.uid) {
+        activeResumeUserId = user.uid;
+        resumePendingJobsForUser(user.uid);
+      }
     });
   } catch (err) {
     console.warn("Firebase Web init fallback:", err);
   }
+}
+
+function mergeSavedProjects(incomingList) {
+  const byId = new Map();
+  [...state.savedProjects, ...incomingList].forEach((p) => {
+    if (!p?.id) return;
+    const prev = byId.get(p.id);
+    if (!prev) {
+      byId.set(p.id, p);
+    } else {
+      byId.set(p.id, {
+        ...p,
+        ...prev,
+        videoUrl: prev.videoUrl || p.videoUrl || "",
+        videoBlob: prev.videoBlob || p.videoBlob || null,
+        gifUrl: prev.gifUrl || p.gifUrl || "",
+        gifBlob: prev.gifBlob || p.gifBlob || null,
+        scenes: (prev.scenes && prev.scenes.length) ? prev.scenes : (p.scenes || []),
+        voiceProfile: prev.voiceProfile || p.voiceProfile || null,
+        createdAt: Math.max(Number(prev.createdAt) || 0, Number(p.createdAt) || 0) || Date.now(),
+      });
+    }
+  });
+  state.savedProjects = Array.from(byId.values())
+    .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0))
+    .slice(0, 40);
+}
+
+async function saveProjectToFirestore(userId, proj) {
+  if (!db || !userId || !proj?.id) return;
+  try {
+    const safeDocId = String(proj.firestoreDocId || proj.id).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120);
+    const validFonts = new Set(["Cinzel", "Plus Jakarta Sans", "JetBrains Mono"]);
+    const validTemplates = new Set(["sinematik", "klasik", "dokumenter", "wayang"]);
+    const validBoxes = new Set(["PILL_DARK", "HIGHLIGHT_GOLD", "MINIMAL_SHADOW"]);
+    const scenes = Array.isArray(proj.scenes) ? proj.scenes : [];
+    const durs = Array.isArray(proj.sceneDurationsMs) && proj.sceneDurationsMs.length === scenes.length
+      ? proj.sceneDurationsMs
+      : scenes.map((s) => Number(s.durationMs) || 4000);
+
+    let cursorMs = 0;
+    const subtitles = [];
+    for (let i = 0; i < scenes.length && subtitles.length < 30; i++) {
+      const dur = Math.max(500, Math.round(Number(durs[i]) || 4000));
+      const txt = String(scenes[i]?.narration || proj.title || "Narasi sejarah.").trim().slice(0, 300) || "Narasi sejarah.";
+      subtitles.push({
+        startMs: cursorMs,
+        endMs: cursorMs + dur,
+        text: txt,
+      });
+      cursorMs += dur;
+    }
+
+    const narrationScript = (scenes.map((s) => s.narration).filter(Boolean).join("\n\n") || proj.prompt || proj.title || "Narasi sejarah.")
+      .trim()
+      .slice(0, 4000) || "Narasi sejarah.";
+
+    const pos = state.captionPosY < 0.34 ? "TOP" : state.captionPosY > 0.66 ? "BOTTOM" : "CENTER";
+    const safeColor = /^#[0-9A-Fa-f]{6,8}$/.test(state.captionColor || "") ? state.captionColor : "#FFF7E6";
+
+    const payload = {
+      userId,
+      title: String(proj.title || "Kisah Sejarah").trim().slice(0, 150) || "Kisah Sejarah",
+      prompt: String(proj.prompt || proj.title || "Kisah Sejarah").trim().slice(0, 500) || "Kisah Sejarah",
+      eraLabel: `${proj.aspectRatio || "16:9"} • Web Studio`.slice(0, 80),
+      templateId: validTemplates.has(proj.templateId) ? proj.templateId : "sinematik",
+      narrationScript,
+      subtitles,
+      captionFont: validFonts.has(state.captionFont) ? state.captionFont : "Cinzel",
+      captionPosition: pos,
+      captionSizeSp: Math.min(36, Math.max(12, Math.round(Number(state.captionSize) || 18))),
+      captionColorHex: safeColor,
+      captionBoxStyle: validBoxes.has(state.captionBoxStyle) ? state.captionBoxStyle : "MINIMAL_SHADOW",
+      durationMs: Math.min(600000, Math.max(1000, Math.round(Number(proj.durationMs) || 8000))),
+      localFileName: `web_${safeDocId}.webm`.slice(0, 140),
+      generationSource: state.economyMode ? "fallback_hemat" : "gemini_ai",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    const ref = doc(db, "users", userId, "videos", safeDocId);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, payload);
+    } else {
+      const { userId: _u, createdAt: _c, ...updateFields } = payload;
+      await updateDoc(ref, updateFields);
+    }
+    proj.firestoreDocId = safeDocId;
+  } catch (err) {
+    console.warn("saveProjectToFirestore skipped:", err?.message);
+  }
+}
+
+function subscribeUserVideos(user) {
+  if (!db || !user?.uid) return;
+  const q = query(
+    collection(db, "users", user.uid, "videos"),
+    orderBy("createdAt", "desc")
+  );
+  unsubUserVideos = onSnapshot(
+    q,
+    (snap) => {
+      const cloudProjects = snap.docs.map((d) => {
+        const data = d.data() || {};
+        const subs = Array.isArray(data.subtitles) ? data.subtitles : [];
+        const reconstructedScenes = subs.length
+          ? subs.map((s, idx) => ({
+              title: `Adegan ${idx + 1}`,
+              narration: String(s.text || ""),
+              mood: inferMoodFromText(s.text || ""),
+              durationMs: Math.max(1000, (Number(s.endMs) || 4000) - (Number(s.startMs) || 0)),
+            }))
+          : (data.narrationScript || "")
+              .split(/\n{2,}/)
+              .filter(Boolean)
+              .map((line, idx) => ({
+                title: `Adegan ${idx + 1}`,
+                narration: line,
+                mood: inferMoodFromText(line),
+                durationMs: 4000,
+              }));
+        const ratioMatch = String(data.eraLabel || "").match(/(16:9|9:16|4:5|1:1)/);
+        const createdMs = typeof data.createdAt?.toMillis === "function"
+          ? data.createdAt.toMillis()
+          : Date.now();
+        return {
+          id: d.id,
+          firestoreDocId: d.id,
+          userId: user.uid,
+          title: data.title || "Kisah Sejarah",
+          prompt: data.prompt || "",
+          templateId: data.templateId || "sinematik",
+          aspectRatio: ratioMatch ? ratioMatch[1] : "16:9",
+          durationMs: Number(data.durationMs) || 8000,
+          scenes: reconstructedScenes,
+          sceneDurationsMs: reconstructedScenes.map((s) => s.durationMs),
+          voiceProfile: getActiveVoiceProfile(),
+          videoUrl: "",
+          videoBlob: null,
+          gifUrl: "",
+          gifBlob: null,
+          createdAt: createdMs,
+          syncedFromCloud: true,
+        };
+      });
+      mergeSavedProjects(cloudProjects);
+      renderGalleryTab();
+    },
+    (err) => console.warn("user videos listener:", err?.message)
+  );
 }
 
 async function ensureSelfMemberDoc(user) {
@@ -371,8 +772,10 @@ function subscribeAdminMembers() {
 async function handleGoogleSignIn() {
   const noticeEl = document.getElementById("authNoticeText");
   const gateNoticeEl = document.getElementById("gateAuthNoticeText");
+
   if (noticeEl) noticeEl.classList.add("hidden");
   if (gateNoticeEl) gateNoticeEl.classList.add("hidden");
+
   if (!auth) {
     showToast("Layanan Google Sign-In sedang tidak tersedia.");
     return;
@@ -384,8 +787,8 @@ async function handleGoogleSignIn() {
     showToast("Berhasil masuk dengan akun Google!");
   } catch (err) {
     const code = err?.code || "";
-    if (code === "auth/unauthorized-domain") {
-      const msg = `Domain "${location.hostname}" belum ditambahkan di Firebase Console -> Authentication -> Settings -> Authorized domains. Tambahkan domain ini agar login Google aktif di Cloudflare.`;
+    if (code === "auth/popup-blocked") {
+      const msg = "Popup login diblokir browser. Izinkan popup untuk masuk dengan Google.";
       if (noticeEl) {
         noticeEl.textContent = msg;
         noticeEl.classList.remove("hidden");
@@ -394,9 +797,13 @@ async function handleGoogleSignIn() {
         gateNoticeEl.textContent = msg;
         gateNoticeEl.classList.remove("hidden");
       }
-      showToast("Tambahkan domain Cloudflare ini di Firebase Authorized Domains.");
+      showToast(msg);
     } else if (code !== "auth/popup-closed-by-user") {
       const errMsg = "Gagal masuk Google: " + (err?.message || code);
+      if (noticeEl) {
+        noticeEl.textContent = errMsg;
+        noticeEl.classList.remove("hidden");
+      }
       if (gateNoticeEl) {
         gateNoticeEl.textContent = errMsg;
         gateNoticeEl.classList.remove("hidden");
@@ -1261,6 +1668,29 @@ function previewMusicTone(moodId) {
   } catch {}
 }
 
+function saveCaptionStylePrefs() {
+  saveLocal("kl_caption_style", {
+    font: state.captionFont,
+    textShape: state.captionTextShape,
+    color: state.captionColor,
+    size: state.captionSize,
+    boxStyle: state.captionBoxStyle,
+    posX: state.captionPosX,
+    posY: state.captionPosY,
+  });
+}
+
+function isDarkHexColor(hex) {
+  const clean = String(hex || "").replace("#", "");
+  if (clean.length < 6) return false;
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  if ([r, g, b].some((v) => Number.isNaN(v))) return false;
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return luminance < 0.28;
+}
+
 function getActiveVoiceProfile() {
   if (state.selectedCustomVoiceId) {
     const cv = state.customVoices.find((v) => v.id === state.selectedCustomVoiceId);
@@ -1273,6 +1703,7 @@ function getActiveVoiceProfile() {
         preferMale: cv.preferMale !== false,
         pitch: Number(cv.pitch) || (cv.preferMale !== false ? 0.92 : 1.15),
         rate: Number(cv.rate) || 0.98,
+        medianF0Hz: Number(cv.medianF0Hz) || (cv.preferMale !== false ? 128 : 214),
         elevenLabsVoiceId: cv.elevenLabsVoiceId || null,
       };
     }
@@ -1286,20 +1717,43 @@ function getActiveVoiceProfile() {
     preferMale: bv.preferMale !== false,
     pitch: bv.pitch,
     rate: bv.rate,
+    medianF0Hz: bv.preferMale !== false ? 126 : 212,
     elevenLabsVoiceId: null,
   };
 }
 
-function pickBrowserSpeechVoice(preferMale) {
+function hashVoiceKey(str) {
+  let h = 0;
+  const s = String(str || "");
+  for (let i = 0; i < s.length; i++) {
+    h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h);
+}
+
+function pickBrowserSpeechVoice(preferMale, profileId = "") {
   if (!("speechSynthesis" in window)) return null;
   const live = window.speechSynthesis.getVoices() || [];
   const voices = live.length ? live : cachedSpeechVoices;
   if (!voices.length) return null;
   const idVoices = voices.filter((v) => /^id|^in|^ms/i.test(v.lang || ""));
   const pool = idVoices.length ? idVoices : voices;
-  const maleRe = /male|pria|laki|ardi|damar|wibawa|budi|standard-b|standard-c|wavenet-b|wavenet-c|-b$|-c$/i;
-  const femaleRe = /female|wanita|perempuan|gadis|salma|siti|standard-a|standard-d|wavenet-a|wavenet-d|-a$|-d$/i;
-  return (preferMale ? pool.find((v) => maleRe.test(v.name)) : pool.find((v) => femaleRe.test(v.name))) || pool[0];
+  const femaleRe = /female|wanita|perempuan|gadis|salma|siti|-idc|-idf|-ida|-dfz|_f_|-f-|standard-a|standard-d|wavenet-a|wavenet-d|-a$|-d$/i;
+  const maleRe = /male|pria|laki|ardi|damar|wibawa|budi|-idd|-ide|-idb|-idm|_m_|-m-|standard-b|standard-c|wavenet-b|wavenet-c|-b$|-c$/i;
+
+  const isFemale = (v) => femaleRe.test(`${v.name || ""} ${v.voiceURI || ""}`);
+  const isMale = (v) => {
+    const desc = `${v.name || ""} ${v.voiceURI || ""}`;
+    return !femaleRe.test(desc) && maleRe.test(desc);
+  };
+
+  let matched = preferMale ? pool.filter(isMale) : pool.filter(isFemale);
+  if (!matched.length) {
+    matched = preferMale ? pool.filter((v) => !isFemale(v)) : pool.filter((v) => !isMale(v));
+  }
+  const finalPool = matched.length ? matched : pool;
+  if (finalPool.length === 1 || !profileId) return finalPool[0];
+  return finalPool[hashVoiceKey(profileId) % finalPool.length];
 }
 
 let activeVoiceClipAudio = null;
@@ -1342,21 +1796,20 @@ function speakTextWithProfile(text, profile, onDoneCallback = null) {
       refreshSpeechVoicesCache();
       const voices = (window.speechSynthesis.getVoices() || []).concat(cachedSpeechVoices);
       if (voices.length === 0 && profile?.dataUrl) {
-        // Fallback when device browser reports zero TTS voices: play the user's actual narrator voice recording
         return playCustomVoiceSampleClip(profile);
       }
       window.speechSynthesis.cancel();
       try { window.speechSynthesis.resume(); } catch {}
       const u = new SpeechSynthesisUtterance(cleanText);
-      const picked = pickBrowserSpeechVoice(profile?.preferMale !== false);
+      const picked = pickBrowserSpeechVoice(profile?.preferMale !== false, profile?.id || profile?.label || "");
       if (picked) {
         u.voice = picked;
         u.lang = picked.lang || "id-ID";
       } else {
         u.lang = "id-ID";
       }
-      u.pitch = profile?.pitch || 1.0;
-      u.rate = profile?.rate || 0.98;
+      u.pitch = Math.min(1.6, Math.max(0.65, Number(profile?.pitch) || 1.0));
+      u.rate = Math.min(1.3, Math.max(0.75, Number(profile?.rate) || 0.98));
       u.volume = 1.0;
       if (typeof onDoneCallback === "function") {
         u.onend = onDoneCallback;
@@ -1408,16 +1861,8 @@ function previewVoiceSpeech(voice) {
 
 function previewCustomVoiceEntry(cv) {
   stopAllNarrationPlayback();
-  if (cv?.dataUrl) {
-    const audio = new Audio(cv.dataUrl);
-    audio.volume = 1.0;
-    activeVoiceClipAudio = audio;
-    audio.play().catch(() => {
-      speakTextWithProfile(`Halo, suara ${cv.label} siap membacakan narasi cerita Anda.`, cv);
-    });
-  } else {
-    speakTextWithProfile(`Halo, suara ${cv?.label || "Narator"} siap membacakan narasi cerita Anda.`, cv);
-  }
+  const sampleText = `Halo, suara ${cv?.label || "Narator"} siap membacakan narasi cerita Anda secara konsisten.`;
+  speakTextWithProfile(sampleText, cv);
 }
 
 async function analyzeAndUpdateWebVoiceEntry(entry) {
@@ -1442,7 +1887,6 @@ async function synthesizeExternalTtsBuffersForJob(job, voiceProfile) {
     const decodeCtx = new AudioCtx();
     let voiceId = voiceProfile.elevenLabsVoiceId;
 
-    // Clone custom audio sample on ElevenLabs if needed
     if (elKey && voiceProfile.isCustom && !voiceId && voiceProfile.dataUrl) {
       const sampleResp = await fetch(voiceProfile.dataUrl);
       const sampleBlob = await sampleResp.blob();
@@ -1461,6 +1905,10 @@ async function synthesizeExternalTtsBuffersForJob(job, voiceProfile) {
         if (voiceId) {
           const found = state.customVoices.find((v) => v.id === voiceProfile.id);
           if (found) found.elevenLabsVoiceId = voiceId;
+          voiceProfile.elevenLabsVoiceId = voiceId;
+          const stored = loadLocal(CLONED_ELEVEN_KEY_STORE, {});
+          stored[voiceProfile.id] = voiceId;
+          saveLocal(CLONED_ELEVEN_KEY_STORE, stored);
         }
       }
     }
@@ -1526,6 +1974,82 @@ async function generateVideosNow() {
   const gestureAudioCtx = createOrResumeAudioContext();
   state.promptInput = prompt;
   syncMultiPromptFromInput(prompt);
+
+  const selectedMultiCount = (state.parsedPromptParts || []).filter((p) => p.isSelected).length;
+  const useMultiDraft = (state.parsedPromptParts || []).length >= 2 && selectedMultiCount > 0;
+  const draft = (state.scriptDraft && (!useMultiDraft || state.scriptDraft.scenes.length === selectedMultiCount))
+    ? state.scriptDraft
+    : buildStoryDraft(prompt, useMultiDraft ? selectedMultiCount : state.targetVideoCount);
+  state.scriptDraft = draft;
+  renderScriptDraft();
+
+  const voiceProfile = getActiveVoiceProfile();
+  const isSeparate = state.batchOutputMode === "SEPARATE_FIVE" && draft.scenes.length > 1;
+  const jobs = isSeparate
+    ? draft.scenes.map((sc, i) => ({
+        title: `[${i + 1}/${draft.scenes.length}] ${sc.title}`,
+        scenes: [sc],
+      }))
+    : [{ title: draft.title, scenes: draft.scenes }];
+
+  const persistentJob = {
+    jobId: uid(),
+    userId: state.currentUser?.uid || "local",
+    status: "RUNNING",
+    prompt,
+    draft,
+    jobs,
+    isSeparate,
+    templateId: state.selectedTemplateId,
+    aspectRatio: state.aspectRatio,
+    batchOutputMode: state.batchOutputMode,
+    musicMood: state.musicMood,
+    musicVolume: state.musicVolume,
+    captionState: {
+      font: state.captionFont,
+      textShape: state.captionTextShape,
+      color: state.captionColor,
+      size: state.captionSize,
+      boxStyle: state.captionBoxStyle,
+      posX: state.captionPosX,
+      posY: state.captionPosY,
+    },
+    voiceProfile: {
+      isCustom: !!voiceProfile.isCustom,
+      id: voiceProfile.id,
+      label: voiceProfile.label,
+      dataUrl: voiceProfile.dataUrl || null,
+      preferMale: voiceProfile.preferMale !== false,
+      pitch: voiceProfile.pitch,
+      rate: voiceProfile.rate,
+      medianF0Hz: voiceProfile.medianF0Hz || 145,
+      elevenLabsVoiceId: voiceProfile.elevenLabsVoiceId || null,
+    },
+    importedMedia: state.importedMedia.map((m) => ({ dataUrl: m.dataUrl, name: m.name })),
+    completedIndices: [],
+    generatedProjectIds: [],
+    createdAt: Date.now(),
+  };
+
+  await idbSaveJob(persistentJob);
+  await executePersistentGenerationJob(persistentJob, gestureAudioCtx);
+}
+
+async function resumePendingJobsForUser(userId) {
+  if (!userId || state.isGenerating) return;
+  const pendingJobs = await idbLoadPendingJobsForUser(userId);
+  if (!pendingJobs.length) return;
+  const latestJob = pendingJobs[pendingJobs.length - 1];
+  for (let i = 0; i < pendingJobs.length - 1; i++) {
+    await idbDeleteJob(pendingJobs[i].jobId);
+  }
+  showToast("Melanjutkan proses generate video akun Anda yang sempat ditinggal...");
+  await executePersistentGenerationJob(latestJob, null);
+}
+
+async function executePersistentGenerationJob(jobRecord, preUnlockedAudioCtx = null) {
+  if (state.isGenerating) return;
+  const targetUserId = jobRecord.userId;
   state.isGenerating = true;
   renderTopBar();
 
@@ -1536,42 +2060,65 @@ async function generateVideosNow() {
   const pctEl = document.getElementById("renderPercentText");
   overlay.classList.remove("hidden");
 
+  let wakeLock = null;
   try {
-    const selectedMultiCount = (state.parsedPromptParts || []).filter((p) => p.isSelected).length;
-    const useMultiDraft = (state.parsedPromptParts || []).length >= 2 && selectedMultiCount > 0;
-    const draft = (state.scriptDraft && (!useMultiDraft || state.scriptDraft.scenes.length === selectedMultiCount))
-      ? state.scriptDraft
-      : buildStoryDraft(prompt, useMultiDraft ? selectedMultiCount : state.targetVideoCount);
-    state.scriptDraft = draft;
-    renderScriptDraft();
+    if ("wakeLock" in navigator) {
+      wakeLock = await navigator.wakeLock.request("screen");
+    }
+  } catch {}
 
-    const voiceProfile = getActiveVoiceProfile();
+  const prevSnapshot = {
+    templateId: state.selectedTemplateId,
+    aspectRatio: state.aspectRatio,
+    musicMood: state.musicMood,
+    musicVolume: state.musicVolume,
+    captionFont: state.captionFont,
+    captionTextShape: state.captionTextShape,
+    captionColor: state.captionColor,
+    captionSize: state.captionSize,
+    captionBoxStyle: state.captionBoxStyle,
+    captionPosX: state.captionPosX,
+    captionPosY: state.captionPosY,
+  };
+
+  try {
+    const jobs = Array.isArray(jobRecord.jobs) ? jobRecord.jobs : [];
+    const voiceProfile = jobRecord.voiceProfile || getActiveVoiceProfile();
+    const isSeparate = !!jobRecord.isSeparate;
+    state.selectedTemplateId = jobRecord.templateId || state.selectedTemplateId;
+    state.aspectRatio = jobRecord.aspectRatio || state.aspectRatio;
+    if (jobRecord.musicMood) state.musicMood = jobRecord.musicMood;
+    if (typeof jobRecord.musicVolume === "number") state.musicVolume = jobRecord.musicVolume;
+    if (jobRecord.captionState) {
+      const cs = jobRecord.captionState;
+      if (cs.font) state.captionFont = cs.font;
+      if (cs.textShape) state.captionTextShape = cs.textShape;
+      if (cs.color) state.captionColor = cs.color;
+      if (typeof cs.size === "number") state.captionSize = cs.size;
+      if (cs.boxStyle) state.captionBoxStyle = cs.boxStyle;
+      if (typeof cs.posX === "number") state.captionPosX = cs.posX;
+      if (typeof cs.posY === "number") state.captionPosY = cs.posY;
+    }
 
     const loadedImgs = [];
-    for (const item of state.importedMedia) {
+    for (const item of (jobRecord.importedMedia || [])) {
       try {
         loadedImgs.push(await loadImage(item.dataUrl));
       } catch {}
     }
 
-    const isSeparate = state.batchOutputMode === "SEPARATE_FIVE" && draft.scenes.length > 1;
-    const jobs = isSeparate
-      ? draft.scenes.map((sc, i) => ({
-          title: `[${i + 1}/${draft.scenes.length}] ${sc.title}`,
-          scenes: [sc],
-        }))
-      : [{ title: draft.title, scenes: draft.scenes }];
-
+    const completedSet = new Set(jobRecord.completedIndices || []);
     const results = [];
     for (let j = 0; j < jobs.length; j++) {
+      if (completedSet.has(j)) continue;
       const job = jobs[j];
       titleEl.textContent = isSeparate
         ? `Merakit Video ${j + 1}/${jobs.length}`
         : `Merakit Video Komplit (${job.scenes.length} Adegan)`;
-      detailEl.textContent = `Suara ${voiceProfile.label}: ${job.scenes[0]?.narration?.slice(0, 48) || draft.title}`;
+      detailEl.textContent = `Suara ${voiceProfile.label}: ${job.scenes[0]?.narration?.slice(0, 48) || job.title}`;
 
-      const basePct = j / jobs.length;
-      const stepWeight = 1 / jobs.length;
+      const basePct = j / Math.max(1, jobs.length);
+      const stepWeight = 1 / Math.max(1, jobs.length);
 
       const rendered = await renderJobToWebmAndGif(
         job,
@@ -1582,13 +2129,16 @@ async function generateVideosNow() {
           barEl.style.width = `${total}%`;
           pctEl.textContent = `${total}%`;
         },
-        j === 0 ? gestureAudioCtx : null
+        j === 0 ? preUnlockedAudioCtx : null
       );
 
+      const projId = `${jobRecord.jobId}_v${j + 1}`;
       const proj = {
-        id: uid(),
+        id: projId,
+        firestoreDocId: projId,
+        userId: targetUserId,
         title: job.title,
-        prompt,
+        prompt: jobRecord.prompt,
         templateId: state.selectedTemplateId,
         aspectRatio: state.aspectRatio,
         durationMs: rendered.durationMs,
@@ -1604,22 +2154,42 @@ async function generateVideosNow() {
         createdAt: Date.now(),
       };
       results.push(proj);
+
+      // Persist immediately per completed output so exiting at any time keeps results for this account
+      await idbSaveProject(targetUserId, proj);
+      await saveProjectToFirestore(targetUserId, proj);
+      completedSet.add(j);
+      jobRecord.completedIndices = Array.from(completedSet);
+      jobRecord.generatedProjectIds = [...(jobRecord.generatedProjectIds || []), projId];
+      await idbSaveJob(jobRecord);
+
+      if (state.currentUser?.uid === targetUserId) {
+        mergeSavedProjects([proj]);
+        state.activeProject = proj;
+      }
     }
 
-    state.batchProjects = results;
-    state.activeProject = results[0] || null;
-    state.savedProjects = [...results, ...state.savedProjects].slice(0, 30);
+    await idbDeleteJob(jobRecord.jobId);
 
-    showToast(
-      results.length > 1
-        ? `${results.length} Video Terpisah siap diputar dengan suara ${voiceProfile.label}!`
-        : `Video Komplit + GIF siap diputar dengan suara ${voiceProfile.label}!`
-    );
+    if (state.currentUser?.uid === targetUserId) {
+      const existingBatch = state.savedProjects.filter((p) => (jobRecord.generatedProjectIds || []).includes(p.id));
+      const finalBatch = existingBatch.length ? existingBatch : results;
+      state.batchProjects = finalBatch;
+      state.activeProject = finalBatch[0] || state.activeProject;
+      showToast(
+        finalBatch.length > 1
+          ? `${finalBatch.length} Video Terpisah siap diputar & tersimpan di akun Anda!`
+          : `Video Komplit + GIF siap diputar & tersimpan di akun Anda!`
+      );
+    } else {
+      Object.assign(state, prevSnapshot);
+    }
   } catch (err) {
     console.error("Generate error:", err);
-    try { await gestureAudioCtx?.close(); } catch {}
+    try { await preUnlockedAudioCtx?.close(); } catch {}
     showToast("Gagal merakit video: " + (err?.message || "Coba lagi"));
   } finally {
+    try { await wakeLock?.release(); } catch {}
     overlay.classList.add("hidden");
     state.isGenerating = false;
     renderAll();
@@ -1627,8 +2197,9 @@ async function generateVideosNow() {
 }
 
 async function renderJobToWebmAndGif(job, loadedImgs, voiceProfile, onProgress, preUnlockedAudioCtx = null) {
-  const width = state.aspectRatio === "9:16" ? 540 : 960;
-  const height = state.aspectRatio === "9:16" ? 960 : 540;
+  const dims = getAspectDimensions(state.aspectRatio);
+  const width = dims.renderW;
+  const height = dims.renderH;
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
@@ -1822,9 +2393,9 @@ function drawSceneFrame(ctx, w, h, template, scene, img, t) {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
 
-  const cx = w * state.captionPosX;
-  const cy = h * state.captionPosY;
-  const maxWidth = w * 0.84;
+  const cx = w * Math.min(0.98, Math.max(0.02, state.captionPosX));
+  const cy = h * Math.min(0.98, Math.max(0.02, state.captionPosY));
+  const maxWidth = w * 0.90;
   const words = text.split(" ");
   const lines = [];
   let line = "";
@@ -1840,14 +2411,18 @@ function drawSceneFrame(ctx, w, h, template, scene, img, t) {
   if (line) lines.push(line);
 
   const lineH = pxSize * 1.28;
-  const startY = cy - ((lines.length - 1) * lineH) / 2;
+  const totalBlockH = lines.length * lineH;
+  const padEdge = 10;
+  const clampedCenterY = Math.min(h - totalBlockH / 2 - padEdge, Math.max(totalBlockH / 2 + padEdge, cy));
+  const startY = clampedCenterY - ((lines.length - 1) * lineH) / 2;
 
   if (state.captionBoxStyle !== "MINIMAL_SHADOW") {
-    const boxW = Math.min(maxWidth + 28, Math.max(...lines.map((l) => ctx.measureText(l).width)) + 28);
-    const boxH = lines.length * lineH + 14;
+    const widestLine = lines.length ? Math.max(...lines.map((l) => ctx.measureText(l).width)) : 60;
+    const boxW = Math.min(maxWidth + 28, widestLine + 28);
+    const boxH = totalBlockH + 14;
     ctx.fillStyle = state.captionBoxStyle === "HIGHLIGHT_GOLD" ? "rgba(232,184,78,0.32)" : "rgba(12,12,12,0.68)";
-    const bx = cx - boxW / 2;
-    const by = cy - boxH / 2;
+    const bx = Math.min(w - boxW - 6, Math.max(6, cx - boxW / 2));
+    const by = Math.min(h - boxH - 6, Math.max(6, clampedCenterY - boxH / 2));
     const br = Math.min(10, boxW / 2, boxH / 2);
     ctx.beginPath();
     ctx.moveTo(bx + br, by);
@@ -1859,8 +2434,18 @@ function drawSceneFrame(ctx, w, h, template, scene, img, t) {
     ctx.fill();
   }
 
-  ctx.shadowColor = "rgba(0,0,0,0.92)";
-  ctx.shadowBlur = 8;
+  const darkText = isDarkHexColor(state.captionColor);
+  if (state.captionBoxStyle === "MINIMAL_SHADOW") {
+    ctx.lineJoin = "round";
+    ctx.lineWidth = Math.max(2.5, pxSize * 0.14);
+    ctx.strokeStyle = darkText ? "rgba(255, 248, 236, 0.94)" : "rgba(13, 9, 6, 0.88)";
+    lines.forEach((l, idx) => {
+      ctx.strokeText(l, cx, startY + idx * lineH);
+    });
+  }
+
+  ctx.shadowColor = darkText ? "rgba(255, 255, 255, 0.55)" : "rgba(0,0,0,0.92)";
+  ctx.shadowBlur = 7;
   ctx.fillStyle = state.captionColor;
   lines.forEach((l, idx) => {
     ctx.fillText(l, cx, startY + idx * lineH);
@@ -1992,6 +2577,8 @@ function renderPreviewCanvas() {
   const nextBtn = document.getElementById("previewNextPanelBtn");
 
   stage.classList.toggle("portrait", state.aspectRatio === "9:16");
+  stage.classList.toggle("fb-feed", state.aspectRatio === "4:5");
+  stage.classList.toggle("square", state.aspectRatio === "1:1");
   const template = TEMPLATES.find((t) => t.id === state.selectedTemplateId) || TEMPLATES[0];
   document.getElementById("previewMetaLabel").textContent = `${template.title} • ${state.aspectRatio}`;
 
@@ -2012,8 +2599,9 @@ function renderPreviewCanvas() {
   } else {
     videoEl.classList.add("hidden");
     canvas.classList.remove("hidden");
-    const w = state.aspectRatio === "9:16" ? 405 : 720;
-    const h = state.aspectRatio === "9:16" ? 720 : 405;
+    const dims = getAspectDimensions(state.aspectRatio);
+    const w = dims.previewW;
+    const h = dims.previewH;
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
@@ -2045,11 +2633,10 @@ function renderPreviewCanvas() {
 
   // Update interactive draggable caption overlay (shows only the active panel's narration)
   const showOverlay = !state.activeProject || state.activeQuickTool === "TEXT";
-  captionEl.classList.toggle("hidden", !showOverlay);
-  captionEl.classList.toggle("editing", state.activeQuickTool === "TEXT");
-  captionEl.className = `caption-overlay box-${state.captionBoxStyle}${showOverlay ? "" : " hidden"}${state.activeQuickTool === "TEXT" ? " editing" : ""}`;
-  captionEl.style.left = `${(state.captionPosX * 100).toFixed(1)}%`;
-  captionEl.style.top = `${(state.captionPosY * 100).toFixed(1)}%`;
+  const darkInk = isDarkHexColor(state.captionColor);
+  captionEl.className = `caption-overlay box-${state.captionBoxStyle}${showOverlay ? "" : " hidden"}${state.activeQuickTool === "TEXT" ? " editing" : ""}${darkInk ? " dark-ink" : ""}`;
+  captionEl.style.left = `${(Math.min(0.98, Math.max(0.02, state.captionPosX)) * 100).toFixed(1)}%`;
+  captionEl.style.top = `${(Math.min(0.98, Math.max(0.02, state.captionPosY)) * 100).toFixed(1)}%`;
   captionEl.style.fontSize = `${state.captionSize}px`;
   captionEl.style.color = state.captionColor;
   captionEl.style.fontWeight = state.captionTextShape === "BOLD" ? "800" : "600";
@@ -2062,7 +2649,12 @@ function renderPreviewCanvas() {
 
   let sample = getOverlayDisplayNarration();
   if (state.captionTextShape === "UPPERCASE") sample = sample.toUpperCase();
-  captionEl.textContent = sample;
+  const overlayTextSpan = document.getElementById("captionOverlayText");
+  if (overlayTextSpan) {
+    overlayTextSpan.textContent = sample;
+  } else {
+    captionEl.textContent = sample;
+  }
 }
 
 function renderQuickToolbar() {
@@ -2148,6 +2740,7 @@ function renderQuickPanel() {
         analyzeAndUpdateWebVoiceEntry(entry);
         state.customVoices.unshift(entry);
         state.selectedCustomVoiceId = entry.id;
+        saveLocal("kl_selected_custom_voice_id", entry.id);
       }
       renderQuickToolbar();
       renderQuickPanel();
@@ -2162,6 +2755,7 @@ function renderQuickPanel() {
       b.textContent = `🎤 ${cv.label}`;
       b.onclick = () => {
         state.selectedCustomVoiceId = cv.id;
+        saveLocal("kl_selected_custom_voice_id", cv.id);
         previewCustomVoiceEntry(cv);
         renderQuickToolbar();
         renderQuickPanel();
@@ -2178,6 +2772,8 @@ function renderQuickPanel() {
       b.onclick = () => {
         state.selectedCustomVoiceId = null;
         state.selectedVoiceId = v.id;
+        saveLocal("kl_selected_custom_voice_id", null);
+        saveLocal("kl_selected_voice_id", v.id);
         previewVoiceSpeech(v);
         renderQuickToolbar();
         renderQuickPanel();
@@ -2186,14 +2782,18 @@ function renderQuickPanel() {
     });
   } else if (tool === "RATIO") {
     panel.innerHTML = `
-      <strong style="color:var(--primary);">📐 Pilih Ukuran Video</strong>
-      <div class="row-gap">
-        <button class="btn flex-1 ${state.aspectRatio === "9:16" ? "btn-primary" : "btn-soft"}" id="pickRatio916">📱 9:16 Portrait (Reels / TikTok)</button>
-        <button class="btn flex-1 ${state.aspectRatio === "16:9" ? "btn-primary" : "btn-soft"}" id="pickRatio169">🖥 16:9 Landscape (YouTube)</button>
+      <strong style="color:var(--primary);">📐 Pilih Ukuran Video (YouTube, Reels &amp; Facebook)</strong>
+      <div class="grid-2">
+        <button class="btn ${state.aspectRatio === "9:16" ? "btn-primary" : "btn-soft"}" id="pickRatio916">📱 9:16 Reels / TikTok</button>
+        <button class="btn ${state.aspectRatio === "16:9" ? "btn-primary" : "btn-soft"}" id="pickRatio169">🖥 16:9 YouTube</button>
+        <button class="btn ${state.aspectRatio === "4:5" ? "btn-primary" : "btn-soft"}" id="pickRatio45">📘 4:5 Facebook Feed</button>
+        <button class="btn ${state.aspectRatio === "1:1" ? "btn-primary" : "btn-soft"}" id="pickRatio11">🟦 1:1 Facebook Kotak</button>
       </div>
     `;
     document.getElementById("pickRatio916").onclick = () => { state.aspectRatio = "9:16"; renderAll(); };
     document.getElementById("pickRatio169").onclick = () => { state.aspectRatio = "16:9"; renderAll(); };
+    document.getElementById("pickRatio45").onclick = () => { state.aspectRatio = "4:5"; renderAll(); };
+    document.getElementById("pickRatio11").onclick = () => { state.aspectRatio = "1:1"; renderAll(); };
   } else if (tool === "MUSIC") {
     panel.innerHTML = `
       <strong style="color:var(--primary);">🎵 Musik Latar Narasi</strong>
@@ -2251,15 +2851,19 @@ function renderQuickPanel() {
   } else if (tool === "TEXT") {
     panel.innerHTML = `
       <strong style="color:var(--primary);">🔤 Gaya, Warna, Ukuran &amp; Posisi Teks</strong>
-      <label class="field-label">Ukuran Teks: ${state.captionSize}px</label>
+      <label class="field-label" id="captionSizeSliderLabel">Ukuran Teks: ${state.captionSize}px (Geser teks atau tarik sudut ⤢ di layar)</label>
       <input type="range" id="captionSizeSlider" min="10" max="32" value="${state.captionSize}" />
       <div class="chips-row" id="captionShapeChips"></div>
       <div class="chips-row" id="captionBoxChips"></div>
-      <div class="chips-row" id="captionColorChips"></div>
+      <label class="field-label">Warna Teks (termasuk Hitam &amp; Bebas Pilih)</label>
+      <div class="chips-row" id="captionColorChips" style="align-items:center;"></div>
       <button class="btn btn-soft" id="resetCaptionPosBtn">↺ Reset Posisi Teks</button>
     `;
     document.getElementById("captionSizeSlider").oninput = (e) => {
       state.captionSize = Number(e.target.value);
+      const lbl = document.getElementById("captionSizeSliderLabel");
+      if (lbl) lbl.textContent = `Ukuran Teks: ${state.captionSize}px (Geser teks atau tarik sudut ⤢ di layar)`;
+      saveCaptionStylePrefs();
       renderPreviewCanvas();
     };
     const shapeRow = document.getElementById("captionShapeChips");
@@ -2267,7 +2871,7 @@ function renderQuickPanel() {
       const b = document.createElement("button");
       b.className = `chip${state.captionTextShape === id ? " active" : ""}`;
       b.textContent = lbl;
-      b.onclick = () => { state.captionTextShape = id; renderQuickPanel(); renderPreviewCanvas(); };
+      b.onclick = () => { state.captionTextShape = id; saveCaptionStylePrefs(); renderQuickPanel(); renderPreviewCanvas(); };
       shapeRow.appendChild(b);
     });
     const boxRow = document.getElementById("captionBoxChips");
@@ -2275,23 +2879,48 @@ function renderQuickPanel() {
       const b = document.createElement("button");
       b.className = `chip${state.captionBoxStyle === id ? " active" : ""}`;
       b.textContent = lbl;
-      b.onclick = () => { state.captionBoxStyle = id; renderQuickPanel(); renderPreviewCanvas(); };
+      b.onclick = () => { state.captionBoxStyle = id; saveCaptionStylePrefs(); renderQuickPanel(); renderPreviewCanvas(); };
       boxRow.appendChild(b);
     });
     const colorRow = document.getElementById("captionColorChips");
-    CAPTION_COLORS.forEach((hex) => {
+    CAPTION_COLORS.forEach(({ hex, label }) => {
       const b = document.createElement("button");
+      b.type = "button";
       b.className = "chip";
+      b.title = label;
+      const selected = String(state.captionColor || "").toLowerCase() === hex.toLowerCase();
       b.style.background = hex;
-      b.style.color = "#111";
-      b.textContent = state.captionColor === hex ? "✓" : " ";
-      b.style.width = "30px";
-      b.onclick = () => { state.captionColor = hex; renderQuickPanel(); renderPreviewCanvas(); };
+      b.style.color = isDarkHexColor(hex) ? "#FFFFFF" : "#111111";
+      b.style.border = selected ? "2.5px solid var(--primary)" : "1px solid rgba(255,255,255,0.35)";
+      b.style.padding = "5px 8px";
+      b.style.fontSize = "10px";
+      b.textContent = selected ? `✓ ${label}` : label;
+      b.onclick = () => {
+        state.captionColor = hex;
+        saveCaptionStylePrefs();
+        renderQuickPanel();
+        renderPreviewCanvas();
+      };
       colorRow.appendChild(b);
     });
+    const customPickerWrap = document.createElement("label");
+    customPickerWrap.className = "chip";
+    customPickerWrap.style.display = "inline-flex";
+    customPickerWrap.style.alignItems = "center";
+    customPickerWrap.style.gap = "5px";
+    customPickerWrap.style.cursor = "pointer";
+    customPickerWrap.innerHTML = `<input type="color" id="captionCustomColorPicker" value="${/^#[0-9A-Fa-f]{6}$/.test(state.captionColor || "") ? state.captionColor : "#FFF7E6"}" style="width:20px;height:20px;border:none;background:none;padding:0;cursor:pointer;" /> <span>Warna Lain</span>`;
+    customPickerWrap.querySelector("input").oninput = (e) => {
+      state.captionColor = e.target.value.toUpperCase();
+      saveCaptionStylePrefs();
+      renderPreviewCanvas();
+    };
+    colorRow.appendChild(customPickerWrap);
+
     document.getElementById("resetCaptionPosBtn").onclick = () => {
       state.captionPosX = 0.5;
       state.captionPosY = 0.84;
+      saveCaptionStylePrefs();
       renderPreviewCanvas();
     };
   } else if (tool === "GALLERY") {
@@ -2496,29 +3125,61 @@ function renderGalleryTab() {
   state.savedProjects.forEach((proj) => {
     const card = document.createElement("div");
     card.className = "card";
+    const hasPlayableBlob = !!proj.videoUrl;
     card.innerHTML = `
       <div class="card-row-between">
         <div>
           <div style="font-weight:700;">${proj.title}</div>
-          <div class="muted">${proj.aspectRatio} • ${(proj.durationMs / 1000).toFixed(0)}d</div>
+          <div class="muted">${proj.aspectRatio || "16:9"} • ${(proj.durationMs / 1000).toFixed(0)}d${hasPlayableBlob ? "" : " • Tersinkron Akun"}</div>
         </div>
       </div>
       <div class="row-gap">
-        <button class="btn btn-emerald flex-1 play-btn">▶ Putar</button>
-        <button class="btn btn-primary flex-1 dl-mp4-btn">⬇ Unduh</button>
-        <button class="btn btn-soft dl-gif-btn">GIF</button>
+        ${
+          hasPlayableBlob
+            ? `<button class="btn btn-emerald flex-1 play-btn">▶ Putar</button>
+               <button class="btn btn-primary flex-1 dl-mp4-btn">⬇ Unduh</button>
+               <button class="btn btn-soft dl-gif-btn">GIF</button>`
+            : `<button class="btn btn-primary flex-1 rebuild-btn">🎞 Buka &amp; Render Video</button>`
+        }
         <button class="btn btn-danger del-btn">🗑</button>
       </div>
     `;
-    card.querySelector(".play-btn").onclick = () => {
-      state.activeProject = proj;
-      switchTab("video");
-    };
-    card.querySelector(".dl-mp4-btn").onclick = () => requestDownload("MP4", proj);
-    card.querySelector(".dl-gif-btn").onclick = () => requestDownload("GIF", proj);
-    card.querySelector(".del-btn").onclick = () => {
+    if (hasPlayableBlob) {
+      card.querySelector(".play-btn").onclick = () => {
+        state.activeProject = proj;
+        switchTab("video");
+        renderAll();
+      };
+      card.querySelector(".dl-mp4-btn").onclick = () => requestDownload("MP4", proj);
+      card.querySelector(".dl-gif-btn").onclick = () => requestDownload("GIF", proj);
+    } else {
+      card.querySelector(".rebuild-btn").onclick = async () => {
+        state.promptInput = proj.prompt || proj.title;
+        const promptInputEl = document.getElementById("promptInput");
+        if (promptInputEl) promptInputEl.value = state.promptInput;
+        state.selectedTemplateId = proj.templateId || state.selectedTemplateId;
+        state.aspectRatio = proj.aspectRatio || state.aspectRatio;
+        if (Array.isArray(proj.scenes) && proj.scenes.length) {
+          state.scriptDraft = {
+            title: proj.title,
+            fullNarration: proj.scenes.map((s) => s.narration).join(" "),
+            scenes: proj.scenes,
+          };
+        }
+        switchTab("video");
+        renderAll();
+        await generateVideosNow();
+      };
+    }
+    card.querySelector(".del-btn").onclick = async () => {
       state.savedProjects = state.savedProjects.filter((p) => p.id !== proj.id);
       if (state.activeProject?.id === proj.id) state.activeProject = null;
+      await idbDeleteProject(proj.id);
+      if (db && state.currentUser?.uid && (proj.firestoreDocId || proj.id)) {
+        try {
+          await deleteDoc(doc(db, "users", state.currentUser.uid, "videos", proj.firestoreDocId || proj.id));
+        } catch {}
+      }
       renderAll();
     };
     container.appendChild(card);
@@ -2721,38 +3382,103 @@ function switchTab(tab) {
 function initCaptionDragGesture() {
   const stage = document.getElementById("previewStage");
   const overlay = document.getElementById("captionOverlay");
-  let dragging = false;
+  const resizeHandle = document.getElementById("captionResizeHandle");
+  let mode = null; // "drag" | "resize"
+  let startClientX = 0;
+  let startClientY = 0;
+  let startPosX = state.captionPosX;
+  let startPosY = state.captionPosY;
+  let startResizeSize = state.captionSize;
   let pinchStartDist = 0;
   let pinchStartSize = state.captionSize;
 
+  const updateSizeUi = (nextSize) => {
+    state.captionSize = nextSize;
+    overlay.style.fontSize = `${nextSize}px`;
+    const slider = document.getElementById("captionSizeSlider");
+    if (slider) slider.value = String(nextSize);
+    const lbl = document.getElementById("captionSizeSliderLabel");
+    if (lbl) lbl.textContent = `Ukuran Teks: ${nextSize}px (Geser teks atau tarik sudut ⤢ di layar)`;
+  };
+
+  if (resizeHandle) {
+    resizeHandle.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      mode = "resize";
+      startClientX = e.clientX;
+      startClientY = e.clientY;
+      startResizeSize = state.captionSize;
+      overlay.classList.add("active-drag");
+      try { resizeHandle.setPointerCapture(e.pointerId); } catch {}
+    });
+
+    resizeHandle.addEventListener("pointermove", (e) => {
+      if (mode !== "resize" || pinchStartDist > 0) return;
+      e.preventDefault();
+      const diag = (e.clientX - startClientX) + (e.clientY - startClientY);
+      const nextSize = Math.round(Math.min(32, Math.max(10, startResizeSize + diag / 6.5)));
+      if (nextSize !== state.captionSize) {
+        updateSizeUi(nextSize);
+      }
+    });
+
+    const endResize = () => {
+      if (mode === "resize") {
+        mode = null;
+        overlay.classList.remove("active-drag");
+        saveCaptionStylePrefs();
+      }
+    };
+    resizeHandle.addEventListener("pointerup", endResize);
+    resizeHandle.addEventListener("pointercancel", endResize);
+  }
+
   overlay.addEventListener("pointerdown", (e) => {
-    dragging = true;
-    try { overlay.setPointerCapture(e.pointerId); } catch {}
+    if (e.target === resizeHandle) return;
+    e.preventDefault();
     e.stopPropagation();
+    mode = "drag";
+    startClientX = e.clientX;
+    startClientY = e.clientY;
+    startPosX = state.captionPosX;
+    startPosY = state.captionPosY;
+    overlay.classList.add("active-drag");
+    try { overlay.setPointerCapture(e.pointerId); } catch {}
   });
 
   overlay.addEventListener("pointermove", (e) => {
-    if (!dragging || pinchStartDist > 0) return;
+    if (mode !== "drag" || pinchStartDist > 0) return;
+    e.preventDefault();
     const rect = stage.getBoundingClientRect();
-    const nx = Math.min(0.92, Math.max(0.08, (e.clientX - rect.left) / rect.width));
-    const ny = Math.min(0.92, Math.max(0.08, (e.clientY - rect.top) / rect.height));
+    const dxFrac = (e.clientX - startClientX) / Math.max(1, rect.width);
+    const dyFrac = (e.clientY - startClientY) / Math.max(1, rect.height);
+    const nx = Math.min(0.98, Math.max(0.02, startPosX + dxFrac));
+    const ny = Math.min(0.98, Math.max(0.02, startPosY + dyFrac));
     state.captionPosX = nx;
     state.captionPosY = ny;
     overlay.style.left = `${(nx * 100).toFixed(1)}%`;
     overlay.style.top = `${(ny * 100).toFixed(1)}%`;
   });
 
-  overlay.addEventListener("pointerup", () => {
-    dragging = false;
-  });
+  const endDrag = () => {
+    if (mode === "drag") {
+      mode = null;
+      overlay.classList.remove("active-drag");
+      saveCaptionStylePrefs();
+    }
+  };
+  overlay.addEventListener("pointerup", endDrag);
+  overlay.addEventListener("pointercancel", endDrag);
 
   // 2-finger pinch resize on stage/caption
   const touchDist = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
   stage.addEventListener("touchstart", (e) => {
     if (e.touches.length === 2) {
-      dragging = false;
+      mode = null;
       pinchStartDist = touchDist(e.touches[0], e.touches[1]);
       pinchStartSize = state.captionSize;
+      overlay.classList.add("active-drag");
     }
   }, { passive: true });
 
@@ -2760,18 +3486,19 @@ function initCaptionDragGesture() {
     if (e.touches.length === 2 && pinchStartDist > 0) {
       e.preventDefault();
       const ratio = touchDist(e.touches[0], e.touches[1]) / pinchStartDist;
-      const nextSize = Math.round(Math.min(34, Math.max(10, pinchStartSize * ratio)));
+      const nextSize = Math.round(Math.min(32, Math.max(10, pinchStartSize * ratio)));
       if (nextSize !== state.captionSize) {
-        state.captionSize = nextSize;
-        overlay.style.fontSize = `${nextSize}px`;
-        const slider = document.getElementById("captionSizeSlider");
-        if (slider) slider.value = String(nextSize);
+        updateSizeUi(nextSize);
       }
     }
   }, { passive: false });
 
   stage.addEventListener("touchend", () => {
-    pinchStartDist = 0;
+    if (pinchStartDist > 0) {
+      pinchStartDist = 0;
+      overlay.classList.remove("active-drag");
+      saveCaptionStylePrefs();
+    }
   }, { passive: true });
 }
 
@@ -3087,10 +3814,12 @@ function bindEvents() {
   if (previewVideoEl) {
     const syncOverlayText = () => {
       const captionEl = document.getElementById("captionOverlay");
+      const textSpan = document.getElementById("captionOverlayText");
       if (captionEl && state.activeProject?.scenes?.length) {
         let txt = getOverlayDisplayNarration();
         if (state.captionTextShape === "UPPERCASE") txt = txt.toUpperCase();
-        captionEl.textContent = txt;
+        if (textSpan) textSpan.textContent = txt;
+        else captionEl.textContent = txt;
       }
     };
     previewVideoEl.addEventListener("play", () => {

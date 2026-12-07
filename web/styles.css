@@ -256,6 +256,18 @@ html, body {
   aspect-ratio: 9 / 16;
 }
 
+.preview-stage.fb-feed {
+  width: 74%;
+  max-width: 320px;
+  aspect-ratio: 4 / 5;
+}
+
+.preview-stage.square {
+  width: 78%;
+  max-width: 340px;
+  aspect-ratio: 1 / 1;
+}
+
 .preview-stage canvas,
 .preview-stage video,
 .preview-stage img.preview-bg {
@@ -281,15 +293,19 @@ html, body {
 .caption-overlay {
   position: absolute;
   transform: translate(-50%, -50%);
-  max-width: 88%;
+  max-width: 94%;
   text-align: center;
   cursor: grab;
-  padding: 4px 8px;
+  padding: 4px 10px;
   border-radius: 8px;
   text-shadow: 0 2px 6px rgba(0, 0, 0, 0.92), 0 0 2px rgba(0, 0, 0, 0.95);
   touch-action: none;
   user-select: none;
-  z-index: 5;
+  z-index: 6;
+}
+
+.caption-overlay.dark-ink {
+  text-shadow: 0 0 3px rgba(255, 248, 236, 0.98), 0 1px 5px rgba(255, 248, 236, 0.92);
 }
 
 .caption-overlay:active {
@@ -304,8 +320,36 @@ html, body {
   background: rgba(232, 184, 78, 0.28);
 }
 
-.caption-overlay.editing {
-  outline: 1.5px dashed rgba(232, 184, 78, 0.85);
+.caption-overlay.editing,
+.caption-overlay.active-drag {
+  outline: 1.5px dashed rgba(232, 184, 78, 0.9);
+}
+
+.caption-resize-handle {
+  position: absolute;
+  right: -10px;
+  bottom: -10px;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--on-primary);
+  border: 1.5px solid #ffffff;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  cursor: nwse-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.caption-overlay.editing .caption-resize-handle,
+.caption-overlay.active-drag .caption-resize-handle {
+  display: flex;
 }
 
 .render-progress-overlay {

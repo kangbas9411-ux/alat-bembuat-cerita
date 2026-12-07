@@ -6,8 +6,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -81,14 +79,17 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 val STUDIO_CAPTION_COLOR_PALETTE: List<Pair<String, String>> = listOf(
+    "#000000" to "Hitam",
+    "#263238" to "Abu Gelap",
     "#FFF7E6" to "Gading",
     "#FFFFFF" to "Putih",
     "#FFD54F" to "Emas",
     "#FF8A65" to "Senja",
+    "#FF5252" to "Merah",
     "#FF6B8B" to "Coral",
+    "#BA68C8" to "Ungu",
     "#4FC3F7" to "Biru",
     "#81C784" to "Hijau",
-    "#181411" to "Hitam",
 )
 
 fun computePinchedCaptionSizeSp(startSp: Int, scaleFactor: Float): Int =
@@ -146,15 +147,17 @@ fun DraggableCaptionOverlay(
     var isPinching by remember { mutableStateOf(false) }
     var isTappedSelected by remember { mutableStateOf(false) }
 
-    val latestX by rememberUpdatedState(posX.coerceIn(0.08f, 0.92f))
-    val latestY by rememberUpdatedState(posY.coerceIn(0.08f, 0.92f))
+    val latestX by rememberUpdatedState(posX.coerceIn(0.02f, 0.98f))
+    val latestY by rememberUpdatedState(posY.coerceIn(0.02f, 0.98f))
     val latestSizeSp by rememberUpdatedState(clampedSp)
+    val latestBoxSize by rememberUpdatedState(textBoxSize)
     val latestOnDrag by rememberUpdatedState(onDragPosition)
     val latestOnDragEnd by rememberUpdatedState(onDragEnd)
     val latestOnSizePreview by rememberUpdatedState(onSizePreview)
     val latestOnSizeCommit by rememberUpdatedState(onSizeCommit)
 
-    val pixelsPerSp = with(density) { 6.dp.toPx() }.coerceAtLeast(6f)
+    val pixelsPerSp = with(density) { 5.dp.toPx() }.coerceAtLeast(5f)
+    val dragSlopPx = with(density) { 2.5.dp.toPx() }
 
     BoxWithConstraints(
         modifier = modifier
@@ -164,19 +167,22 @@ fun DraggableCaptionOverlay(
                     awaitFirstDown(requireUnconsumed = false)
                     var startSpan = 0f
                     var pinchStartSp = latestSizeSp
+                    var latestEmittedSp = latestSizeSp
                     var pinchingActive = false
                     do {
                         val event = awaitPointerEvent()
                         val pressed = event.changes.filter { it.pressed }
                         if (pressed.size >= 2) {
                             val span = (pressed[0].position - pressed[1].position).getDistance()
-                            if (startSpan <= 0f && span > 12f) {
+                            if (!pinchingActive && span > 12f) {
                                 startSpan = span
                                 pinchStartSp = latestSizeSp
+                                latestEmittedSp = pinchStartSp
                                 pinchingActive = true
                                 isPinching = true
                             } else if (pinchingActive && startSpan > 12f && span > 8f) {
                                 val nextSp = computePinchedCaptionSizeSp(pinchStartSp, span / startSpan)
+                                latestEmittedSp = nextSp
                                 latestOnSizePreview(nextSp)
                             }
                             pressed.forEach { it.consume() }
@@ -187,14 +193,14 @@ fun DraggableCaptionOverlay(
 
                     if (pinchingActive) {
                         isPinching = false
-                        latestOnSizeCommit(latestSizeSp)
+                        latestOnSizeCommit(latestEmittedSp)
                     }
                 }
             }
     ) {
         val containerW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val containerH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
-        val edgePad = with(density) { 8.dp.toPx() }.roundToInt()
+        val edgePad = with(density) { 2.dp.toPx() }.roundToInt()
 
         val maxOffsetX = (containerW.roundToInt() - textBoxSize.width - edgePad).coerceAtLeast(edgePad)
         val maxOffsetY = (containerH.roundToInt() - textBoxSize.height - edgePad).coerceAtLeast(edgePad)
@@ -215,7 +221,7 @@ fun DraggableCaptionOverlay(
         val showGuideFrame = isDragging || isResizing || isPinching || isEditingHighlight || isTappedSelected
         val activeBorder = when {
             isDragging || isResizing || isPinching -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-            isEditingHighlight || isTappedSelected -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+            isEditingHighlight || isTappedSelected -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.72f))
             boxStyle == CaptionBoxStyleOption.HIGHLIGHT_GOLD -> BorderStroke(1.dp, Color(0xFFE8B84E))
             else -> null
         }
@@ -235,36 +241,88 @@ fun DraggableCaptionOverlay(
             modifier = Modifier
                 .offset { IntOffset(offsetX, offsetY) }
                 .onSizeChanged { textBoxSize = it }
-                .widthIn(min = 96.dp, max = maxWidth * 0.88f)
+                .widthIn(min = 64.dp, max = maxWidth * 0.94f)
                 .clip(RoundedCornerShape(10.dp))
                 .background(bgColor)
                 .then(if (activeBorder != null) Modifier.border(activeBorder, RoundedCornerShape(10.dp)) else Modifier)
-                .pointerInput(Unit) {
-                    detectTapGestures(onTap = { isTappedSelected = !isTappedSelected })
-                }
                 .pointerInput(containerW, containerH) {
-                    detectDragGestures(
-                        onDragStart = { isDragging = true },
-                        onDragEnd = {
-                            isDragging = false
-                            latestOnDragEnd(latestX, latestY)
-                        },
-                        onDragCancel = {
-                            isDragging = false
-                            latestOnDragEnd(latestX, latestY)
-                        },
-                    ) { change, dragAmount ->
-                        change.consume()
-                        val nextX = (latestX + dragAmount.x / containerW).coerceIn(0.08f, 0.92f)
-                        val nextY = (latestY + dragAmount.y / containerH).coerceIn(0.08f, 0.92f)
-                        latestOnDrag(nextX, nextY)
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val downPos = down.position
+                        var movedBeyondSlop = false
+                        var pinchStarted = false
+                        var pinchStartSpan = 0f
+                        var pinchStartSp = latestSizeSp
+                        var latestEmittedSp = latestSizeSp
+
+                        val boxHalfW = latestBoxSize.width / 2f
+                        val boxHalfH = latestBoxSize.height / 2f
+                        val minFracX = ((edgePad + boxHalfW) / containerW).coerceIn(0.02f, 0.5f)
+                        val maxFracX = (1f - minFracX).coerceIn(0.5f, 0.98f)
+                        val minFracY = ((edgePad + boxHalfH) / containerH).coerceIn(0.02f, 0.5f)
+                        val maxFracY = (1f - minFracY).coerceIn(0.5f, 0.98f)
+
+                        var curX = latestX.coerceIn(minFracX, maxFracX)
+                        var curY = latestY.coerceIn(minFracY, maxFracY)
+
+                        do {
+                            val event = awaitPointerEvent()
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.size >= 2) {
+                                val span = (pressed[0].position - pressed[1].position).getDistance()
+                                if (!pinchStarted && span > 12f) {
+                                    pinchStarted = true
+                                    isDragging = false
+                                    isPinching = true
+                                    pinchStartSpan = span
+                                    pinchStartSp = latestSizeSp
+                                    latestEmittedSp = pinchStartSp
+                                } else if (pinchStarted && pinchStartSpan > 12f && span > 8f) {
+                                    val nextSp = computePinchedCaptionSizeSp(pinchStartSp, span / pinchStartSpan)
+                                    latestEmittedSp = nextSp
+                                    latestOnSizePreview(nextSp)
+                                }
+                                pressed.forEach { it.consume() }
+                            } else if (!pinchStarted && pressed.size == 1) {
+                                val change = pressed[0]
+                                val delta = change.position - change.previousPosition
+                                val totalDist = (change.position - downPos).getDistance()
+                                if (!movedBeyondSlop && totalDist > dragSlopPx) {
+                                    movedBeyondSlop = true
+                                    isDragging = true
+                                    isTappedSelected = true
+                                }
+                                if (movedBeyondSlop) {
+                                    change.consume()
+                                    curX = (curX + delta.x / containerW).coerceIn(minFracX, maxFracX)
+                                    curY = (curY + delta.y / containerH).coerceIn(minFracY, maxFracY)
+                                    latestOnDrag(curX, curY)
+                                }
+                            } else if (pinchStarted && pressed.size < 2) {
+                                break
+                            }
+                        } while (event.changes.any { it.pressed })
+
+                        when {
+                            pinchStarted -> {
+                                isPinching = false
+                                latestOnSizeCommit(latestEmittedSp)
+                            }
+                            movedBeyondSlop -> {
+                                isDragging = false
+                                latestOnDragEnd(curX, curY)
+                            }
+                            else -> {
+                                isTappedSelected = !isTappedSelected
+                            }
+                        }
                     }
                 }
                 .padding(
-                    start = if (isBoxless) 8.dp else 12.dp,
-                    end = if (showCornerHandle) 22.dp else if (isBoxless) 8.dp else 12.dp,
+                    start = if (isBoxless) 12.dp else 14.dp,
+                    end = if (isBoxless) 12.dp else 14.dp,
                     top = 6.dp,
-                    bottom = if (showCornerHandle) 12.dp else 6.dp,
+                    bottom = if (showCornerHandle) 14.dp else 6.dp,
                 )
                 .testTag("draggable_narration_caption"),
             contentAlignment = Alignment.Center,
@@ -327,33 +385,39 @@ fun DraggableCaptionOverlay(
                     contentAlignment = Alignment.BottomEnd,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .size(32.dp)
+                        .size(36.dp)
                         .pointerInput(pixelsPerSp) {
-                            var resizeStartSp = 18
-                            var accumDiagPx = 0f
-                            detectDragGestures(
-                                onDragStart = {
-                                    isResizing = true
-                                    resizeStartSp = latestSizeSp
-                                    accumDiagPx = 0f
-                                },
-                                onDragEnd = {
-                                    isResizing = false
-                                    latestOnSizeCommit(latestSizeSp)
-                                },
-                                onDragCancel = {
-                                    isResizing = false
-                                    latestOnSizeCommit(latestSizeSp)
-                                },
-                            ) { change, dragAmount ->
-                                change.consume()
-                                accumDiagPx += (dragAmount.x + dragAmount.y) * 0.6f
-                                val nextSp = computeCornerDragCaptionSizeSp(
-                                    startSp = resizeStartSp,
-                                    diagonalDeltaPx = accumDiagPx,
-                                    pixelsPerSp = pixelsPerSp,
-                                )
-                                latestOnSizePreview(nextSp)
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                val resizeStartSp = latestSizeSp
+                                var latestEmittedSp = resizeStartSp
+                                var accumDiagPx = 0f
+                                var started = false
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.pressed } ?: break
+                                    val delta = change.position - change.previousPosition
+                                    if (!started && (kotlin.math.abs(delta.x) + kotlin.math.abs(delta.y)) > 1.5f) {
+                                        started = true
+                                        isResizing = true
+                                    }
+                                    if (started) {
+                                        change.consume()
+                                        accumDiagPx += (delta.x + delta.y) * 0.72f
+                                        val nextSp = computeCornerDragCaptionSizeSp(
+                                            startSp = resizeStartSp,
+                                            diagonalDeltaPx = accumDiagPx,
+                                            pixelsPerSp = pixelsPerSp,
+                                        )
+                                        latestEmittedSp = nextSp
+                                        latestOnSizePreview(nextSp)
+                                    }
+                                } while (event.changes.any { it.pressed })
+
+                                isResizing = false
+                                if (started) {
+                                    latestOnSizeCommit(latestEmittedSp)
+                                }
                             }
                         }
                         .testTag("caption_resize_handle"),
@@ -363,17 +427,17 @@ fun DraggableCaptionOverlay(
                         color = if (isResizing) {
                             MaterialTheme.colorScheme.primary
                         } else {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
                         },
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.surface),
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(20.dp),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Filled.OpenInFull,
                                 contentDescription = "Tarik sudut dengan jari untuk kecilkan atau besarkan teks",
                                 tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(11.dp),
+                                modifier = Modifier.size(12.dp),
                             )
                         }
                     }

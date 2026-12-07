@@ -1,5 +1,6 @@
 package com.example.viewmodel
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -51,6 +52,8 @@ import com.example.model.parseUnifiedApiKeysInput
 import com.example.render.AnimatedGifExporter
 import com.example.render.Mp4RenderSpec
 import com.example.render.Mp4VideoAssembler
+import com.example.service.PendingGenerationJob
+import com.example.service.VideoGenerationManager
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -98,6 +101,7 @@ class StudioViewModel(
     private val smartCollageProcessor: SmartCollageProcessor = SmartCollageProcessor(),
     private val currentUserEmail: String = "",
     private val currentUserDisplayName: String = "",
+    private val appContext: Context? = null,
 ) : ViewModel() {
 
     val isSuperAdmin: Boolean = AdminConfig.isSuperAdminEmail(currentUserEmail)
@@ -156,11 +160,58 @@ class StudioViewModel(
         viewModelScope.launch {
             seedBundledNarratorVoicesIfNeeded()
         }
+        if (appContext != null) {
+            VideoGenerationManager.resumeOrSyncForUser(appContext, currentUserId)
+            viewModelScope.launch {
+                VideoGenerationManager.renderProgressFlow(currentUserId).collect { progress ->
+                    if (progress !is RenderProgress.Idle) {
+                        _renderProgress.value = progress
+                    }
+                }
+            }
+            viewModelScope.launch {
+                VideoGenerationManager.latestBatchFlow(currentUserId).collect { batch ->
+                    if (batch.isNotEmpty()) {
+                        _lastGeneratedBatch.value = batch
+                    }
+                }
+            }
+            viewModelScope.launch {
+                VideoGenerationManager.activeProjectFlow(currentUserId).collect { proj ->
+                    if (proj != null) {
+                        _activeProject.value = proj
+                    }
+                }
+            }
+            viewModelScope.launch {
+                VideoGenerationManager.statusBannerFlow(currentUserId).collect { msg ->
+                    if (!msg.isNullOrBlank()) {
+                        _statusBanner.value = msg
+                        VideoGenerationManager.consumeStatusBanner(currentUserId)
+                    }
+                }
+            }
+        }
     }
 
     private suspend fun seedBundledNarratorVoicesIfNeeded() {
         val currentCfg = settingsDataStore.configFlow.first()
-        val existingIds = currentCfg.customVoices.map { it.id }.toSet()
+        val specById = fileStorage.bundledVoiceSpecs.associateBy { it.stableId }
+        val normalizedExisting = currentCfg.customVoices.map { entry ->
+            val spec = specById[entry.id] ?: return@map entry
+            val fixedPreferMale = spec.preferMaleDefault
+            val fixedF0 = if (!fixedPreferMale && entry.medianF0Hz < 175f) {
+                (entry.medianF0Hz * 2f).coerceIn(195f, 265f)
+            } else {
+                entry.medianF0Hz
+            }
+            entry.copy(preferMale = fixedPreferMale, medianF0Hz = fixedF0)
+        }
+        if (normalizedExisting != currentCfg.customVoices) {
+            settingsDataStore.updateConfig(currentCfg.copy(customVoices = normalizedExisting))
+        }
+
+        val existingIds = normalizedExisting.map { it.id }.toSet()
         val alreadySeeded = settingsDataStore.isBundledVoicesSeeded()
         val allBundledPresent = fileStorage.bundledVoiceSpecs.all { spec ->
             spec.stableId in existingIds && File(fileStorage.getCustomVoicesDir(), "${spec.stableId}.wav").exists()
@@ -173,19 +224,28 @@ class StudioViewModel(
         if (staged.isNotEmpty()) {
             val seededVoices = withContext(Dispatchers.IO) {
                 staged.mapNotNull { item ->
+                    val spec = specById[item.id]
                     val conv = runCatching {
                         val durMs = ModularNarrationTtsAdapter.convertAudioFileToNormalizedWav(
                             sourceFile = item.rawTempFile,
                             outputWavFile = item.normalizedWavFile,
                         )
                         val profile = ModularNarrationTtsAdapter.analyzeVoiceAudioProfile(item.normalizedWavFile)
+                        val preferMale = spec?.preferMaleDefault ?: profile.preferMale
+                        val fixedF0 = if (!preferMale && profile.medianF0Hz < 175f) {
+                            (profile.medianF0Hz * 2f).coerceIn(195f, 265f)
+                        } else if (preferMale && profile.medianF0Hz > 180f) {
+                            (profile.medianF0Hz * 0.5f).coerceIn(100f, 165f)
+                        } else {
+                            profile.medianF0Hz
+                        }
                         CustomVoiceEntry(
                             id = item.id,
                             label = item.label,
                             audioFilePath = item.normalizedWavFile.absolutePath,
                             durationMs = durMs,
-                            medianF0Hz = profile.medianF0Hz,
-                            preferMale = profile.preferMale,
+                            medianF0Hz = fixedF0,
+                            preferMale = preferMale,
                             speechPaceFactor = profile.speechPaceFactor,
                             warmthScore = profile.warmthScore,
                         )
@@ -290,7 +350,7 @@ class StudioViewModel(
     private val _captionDragOverride = MutableStateFlow<Pair<Float, Float>?>(null)
     val captionDragPosition: StateFlow<Pair<Float, Float>> = combine(localConfig, _captionDragOverride) { cfg, override ->
         val raw = override ?: (cfg.captionPosX to cfg.captionPosY)
-        raw.first.coerceIn(0.08f, 0.92f) to raw.second.coerceIn(0.08f, 0.92f)
+        raw.first.coerceIn(0.02f, 0.98f) to raw.second.coerceIn(0.02f, 0.98f)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
@@ -306,13 +366,19 @@ class StudioViewModel(
         initialValue = 18,
     )
 
-    val selectedCustomVoice: StateFlow<CustomVoiceEntry?> = localConfig
-        .map { it.selectedCustomVoice }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000L),
-            initialValue = null,
-        )
+    private val _selectedCustomVoiceOverride = MutableStateFlow<CustomVoiceEntry?>(null)
+    private val _clearedCustomVoiceOverride = MutableStateFlow(false)
+    val selectedCustomVoice: StateFlow<CustomVoiceEntry?> = combine(
+        localConfig,
+        _selectedCustomVoiceOverride,
+        _clearedCustomVoiceOverride,
+    ) { cfg, override, cleared ->
+        if (cleared) null else override ?: cfg.selectedCustomVoice
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = null,
+    )
 
     private val _selectedAspectRatioOverride = MutableStateFlow<VideoAspectRatio?>(null)
     val selectedAspectRatio: StateFlow<VideoAspectRatio> = combine(localConfig, _selectedAspectRatioOverride) { cfg, override ->
@@ -436,7 +502,7 @@ class StudioViewModel(
             _promptAssistState.value = PromptAssistState.Idle
         }
         viewModelScope.launch {
-            settingsDataStore.updateConfig(localConfig.value.copy(targetVideoCount = safe))
+            settingsDataStore.updateConfig(settingsDataStore.configFlow.first().copy(targetVideoCount = safe))
         }
     }
 
@@ -447,21 +513,21 @@ class StudioViewModel(
     fun selectAspectRatio(ratio: VideoAspectRatio) {
         _selectedAspectRatioOverride.value = ratio
         viewModelScope.launch {
-            settingsDataStore.updateConfig(localConfig.value.copy(videoAspectRatio = ratio))
+            settingsDataStore.updateConfig(settingsDataStore.configFlow.first().copy(videoAspectRatio = ratio))
         }
     }
 
     fun toggleAnimateUploadedImagesAsGif(enabled: Boolean) {
         _animateImagesAsGifOverride.value = enabled
         viewModelScope.launch {
-            settingsDataStore.updateConfig(localConfig.value.copy(animateUploadedImagesAsGif = enabled))
+            settingsDataStore.updateConfig(settingsDataStore.configFlow.first().copy(animateUploadedImagesAsGif = enabled))
         }
     }
 
     fun selectMusicMood(mood: NarrationMusicMood) {
         _selectedMusicMoodOverride.value = mood
         viewModelScope.launch {
-            settingsDataStore.updateConfig(localConfig.value.copy(narrationMusic = mood))
+            settingsDataStore.updateConfig(settingsDataStore.configFlow.first().copy(narrationMusic = mood))
         }
     }
 
@@ -469,7 +535,7 @@ class StudioViewModel(
         val clamped = volume.coerceIn(0.05f, 0.70f)
         _musicVolumeOverride.value = clamped
         viewModelScope.launch {
-            settingsDataStore.updateConfig(localConfig.value.copy(musicVolume = clamped))
+            settingsDataStore.updateConfig(settingsDataStore.configFlow.first().copy(musicVolume = clamped))
         }
     }
 
@@ -485,9 +551,11 @@ class StudioViewModel(
 
     fun selectVoice(voice: NarrationVoiceOption) {
         _selectedVoice.value = voice
+        _selectedCustomVoiceOverride.value = null
+        _clearedCustomVoiceOverride.value = true
         viewModelScope.launch {
             settingsDataStore.updateConfig(
-                localConfig.value.copy(
+                settingsDataStore.configFlow.first().copy(
                     narrationVoice = voice,
                     selectedCustomVoiceId = null,
                 )
@@ -496,9 +564,11 @@ class StudioViewModel(
     }
 
     fun selectCustomVoice(entry: CustomVoiceEntry) {
+        _clearedCustomVoiceOverride.value = false
+        _selectedCustomVoiceOverride.value = entry
         viewModelScope.launch {
             settingsDataStore.updateConfig(
-                localConfig.value.copy(selectedCustomVoiceId = entry.id)
+                settingsDataStore.configFlow.first().copy(selectedCustomVoiceId = entry.id)
             )
         }
     }
@@ -509,8 +579,11 @@ class StudioViewModel(
     }
 
     fun removeCustomVoice(voiceId: String) {
+        if (_selectedCustomVoiceOverride.value?.id == voiceId) {
+            _selectedCustomVoiceOverride.value = null
+        }
         viewModelScope.launch {
-            val currentCfg = localConfig.value
+            val currentCfg = settingsDataStore.configFlow.first()
             val target = currentCfg.customVoices.firstOrNull { it.id == voiceId }
             if (target != null) {
                 fileStorage.deleteCustomVoiceFile(target.audioFilePath)
@@ -570,22 +643,23 @@ class StudioViewModel(
                 _statusBanner.value = "Format audio tidak didukung atau file rusak."
                 return@launch
             }
-            val currentCfg = localConfig.value
+            val currentCfg = settingsDataStore.configFlow.first()
             val updatedList = (currentCfg.customVoices + importedVoices).takeLast(40)
-            val chosenId = importedVoices.first().id
+            val chosen = importedVoices.first()
+            _clearedCustomVoiceOverride.value = false
+            _selectedCustomVoiceOverride.value = chosen
             settingsDataStore.updateConfig(
                 currentCfg.copy(
                     customVoices = updatedList,
-                    selectedCustomVoiceId = chosenId,
+                    selectedCustomVoiceId = chosen.id,
                 )
             )
             if (fromShareIntent) {
                 _selectedTab.value = StudioTab.VIDEO
             }
             _statusBanner.value = if (importedVoices.size == 1) {
-                val first = importedVoices.first()
-                val genderTag = if (first.preferMale) "Laki-laki" else "Perempuan"
-                "1 suara kiriman (${first.medianF0Hz.roundToInt()} Hz • $genderTag) siap membacakan narasi!"
+                val genderTag = if (chosen.preferMale) "Laki-laki" else "Perempuan"
+                "1 suara kiriman (${chosen.medianF0Hz.roundToInt()} Hz • $genderTag) siap membacakan narasi!"
             } else {
                 "${importedVoices.size} suara kiriman dianalisis & dipilih untuk membacakan narasi!"
             }
@@ -596,25 +670,25 @@ class StudioViewModel(
         val safeMode = if (mode == BatchOutputMode.BOTH) BatchOutputMode.COMBINED_ONE else mode
         _selectedBatchMode.value = safeMode
         viewModelScope.launch {
-            settingsDataStore.updateConfig(localConfig.value.copy(batchOutputMode = safeMode))
+            settingsDataStore.updateConfig(settingsDataStore.configFlow.first().copy(batchOutputMode = safeMode))
         }
     }
 
     fun updateStudioCaptionFont(font: CaptionFontOption) {
         viewModelScope.launch {
-            settingsDataStore.updateConfig(localConfig.value.copy(captionFont = font))
+            settingsDataStore.updateConfig(settingsDataStore.configFlow.first().copy(captionFont = font))
         }
     }
 
     fun updateStudioCaptionTextShape(shape: CaptionTextShape) {
         viewModelScope.launch {
-            settingsDataStore.updateConfig(localConfig.value.copy(captionTextShape = shape))
+            settingsDataStore.updateConfig(settingsDataStore.configFlow.first().copy(captionTextShape = shape))
         }
     }
 
     fun updateStudioCaptionColor(colorHex: String) {
         viewModelScope.launch {
-            settingsDataStore.updateConfig(localConfig.value.copy(captionColorHex = colorHex))
+            settingsDataStore.updateConfig(settingsDataStore.configFlow.first().copy(captionColorHex = colorHex))
         }
     }
 
@@ -626,23 +700,23 @@ class StudioViewModel(
         val safe = sizeSp.coerceIn(8, 32)
         _captionSizeOverride.value = safe
         viewModelScope.launch {
-            settingsDataStore.updateConfig(localConfig.value.copy(captionSizeSp = safe))
+            settingsDataStore.updateConfig(settingsDataStore.configFlow.first().copy(captionSizeSp = safe))
         }
     }
 
     fun updateStudioCaptionBoxStyle(boxStyle: CaptionBoxStyleOption) {
         viewModelScope.launch {
-            settingsDataStore.updateConfig(localConfig.value.copy(captionBoxStyle = boxStyle))
+            settingsDataStore.updateConfig(settingsDataStore.configFlow.first().copy(captionBoxStyle = boxStyle))
         }
     }
 
     fun updateCaptionDragPositionPreview(posX: Float, posY: Float) {
-        _captionDragOverride.value = posX.coerceIn(0.08f, 0.92f) to posY.coerceIn(0.08f, 0.92f)
+        _captionDragOverride.value = posX.coerceIn(0.02f, 0.98f) to posY.coerceIn(0.02f, 0.98f)
     }
 
     fun commitCaptionDragPosition(posX: Float, posY: Float) {
-        val clampedX = posX.coerceIn(0.08f, 0.92f)
-        val clampedY = posY.coerceIn(0.08f, 0.92f)
+        val clampedX = posX.coerceIn(0.02f, 0.98f)
+        val clampedY = posY.coerceIn(0.02f, 0.98f)
         _captionDragOverride.value = clampedX to clampedY
         val mappedPosition = when {
             clampedY < 0.34f -> CaptionPositionOption.TOP
@@ -651,7 +725,7 @@ class StudioViewModel(
         }
         viewModelScope.launch {
             settingsDataStore.updateConfig(
-                localConfig.value.copy(
+                settingsDataStore.configFlow.first().copy(
                     captionPosX = clampedX,
                     captionPosY = clampedY,
                     captionPosition = mappedPosition,
@@ -666,6 +740,9 @@ class StudioViewModel(
 
     fun selectActiveProject(project: VideoProject) {
         _activeProject.value = project
+        if (appContext != null) {
+            VideoGenerationManager.setActiveProject(currentUserId, project)
+        }
     }
 
     fun previewVoice(voice: NarrationVoiceOption) {
@@ -1113,20 +1190,30 @@ class StudioViewModel(
             return
         }
 
-        if (activeGenerationJob?.isActive == true) {
+        if (activeGenerationJob?.isActive == true || (appContext != null && VideoGenerationManager.isJobRunning(currentUserId))) {
             return
         }
 
         val template = _selectedTemplate.value
         val activeVoice = selectedVoice.value
+        val activeCustom = selectedCustomVoice.value
         val batchMode = selectedBatchMode.value
         val requestedCount = targetVideoCount.value.coerceAtLeast(1)
         val activeRatio = selectedAspectRatio.value
         val activeAnimateGif = animateImagesAsGif.value
         val activeMusicMood = selectedMusicMood.value
         val activeMusicVolume = musicVolume.value
-        val config = localConfig.value.copy(
+        val baseCfg = localConfig.value
+        val mergedCustomVoices = if (activeCustom != null && baseCfg.customVoices.none { it.id == activeCustom.id }) {
+            baseCfg.customVoices + activeCustom
+        } else {
+            baseCfg.customVoices
+        }
+        val effectiveCustomId = if (_clearedCustomVoiceOverride.value) null else (activeCustom?.id ?: baseCfg.selectedCustomVoiceId)
+        val config = baseCfg.copy(
             narrationVoice = activeVoice,
+            customVoices = mergedCustomVoices,
+            selectedCustomVoiceId = effectiveCustomId,
             batchOutputMode = batchMode,
             targetVideoCount = requestedCount,
             videoAspectRatio = activeRatio,
@@ -1149,6 +1236,39 @@ class StudioViewModel(
             else -> requestedCount
         }
         val jobId = "job_${System.currentTimeMillis()}"
+
+        if (appContext != null) {
+            ttsAdapter.stopPreview()
+            val (dragX, dragY) = captionDragPosition.value
+            val job = PendingGenerationJob(
+                jobId = jobId,
+                userId = currentUserId,
+                rawPrompt = rawPrompt,
+                templateId = template.id,
+                batchModeId = batchMode.id,
+                targetVideoCount = effectiveCount,
+                aspectRatioId = activeRatio.id,
+                animateImagesAsGif = activeAnimateGif,
+                musicMoodId = activeMusicMood.id,
+                musicVolume = activeMusicVolume,
+                voiceId = activeVoice.id,
+                selectedCustomVoiceId = effectiveCustomId,
+                captionFontId = config.captionFont.id,
+                captionPositionId = config.captionPosition.id,
+                captionSizeSp = captionSizeSp.value.coerceIn(8, 32),
+                captionColorHex = config.captionColorHex.ifBlank { "#FFF7E6" },
+                captionBoxStyleId = config.captionBoxStyle.id,
+                captionTextShapeId = config.captionTextShape.id,
+                captionPosX = dragX.coerceIn(0.02f, 0.98f),
+                captionPosY = dragY.coerceIn(0.02f, 0.98f),
+                economyMode = config.economyMode,
+                readyDraft = readyDraft,
+                selectedMultiSegments = selectedMultiParts.map { it.text },
+                importedMedia = _importedMedia.value,
+            )
+            VideoGenerationManager.enqueueAndRun(appContext, job, config)
+            return
+        }
 
         activeGenerationJob = viewModelScope.launch {
             ttsAdapter.stopPreview()
@@ -1578,12 +1698,16 @@ class StudioViewModel(
         posX: Float = captionDragPosition.value.first,
         posY: Float = captionDragPosition.value.second,
     ) {
-        if (activeGenerationJob?.isActive == true) return
-        val clampedX = posX.coerceIn(0.08f, 0.92f)
-        val clampedY = posY.coerceIn(0.08f, 0.92f)
+        if (activeGenerationJob?.isActive == true || (appContext != null && VideoGenerationManager.isJobRunning(currentUserId))) return
+        val clampedX = posX.coerceIn(0.02f, 0.98f)
+        val clampedY = posY.coerceIn(0.02f, 0.98f)
         val safeSizeSp = sizeSp.coerceIn(8, 32)
-        val config = localConfig.value.copy(
+        val activeCustom = selectedCustomVoice.value
+        val baseCfg = localConfig.value
+        val effectiveCustomId = if (_clearedCustomVoiceOverride.value) null else (activeCustom?.id ?: baseCfg.selectedCustomVoiceId)
+        val config = baseCfg.copy(
             narrationVoice = selectedVoice.value,
+            selectedCustomVoiceId = effectiveCustomId,
             captionFont = font,
             captionPosition = position,
             captionSizeSp = safeSizeSp,
@@ -1907,6 +2031,9 @@ class StudioViewModel(
             if (_activeProject.value?.id == project.id) {
                 _activeProject.value = _lastGeneratedBatch.value.firstOrNull()
             }
+            if (appContext != null) {
+                VideoGenerationManager.removeProjectFromBatch(currentUserId, project.id)
+            }
             _statusBanner.value = "Video \"${project.title}\" dihapus."
         }
     }
@@ -2223,248 +2350,8 @@ class StudioViewModel(
     private fun formatCreditCount(value: Double): String =
         java.lang.String.format(java.util.Locale.US, "%.1f", value).removeSuffix(".0")
 
-    fun splitNarrationIntoCues(narration: String, totalDurationMs: Long): List<SubtitleCue> {
-        val rawSentences = narration.split(Regex("(?<=[.!?])\\s+|\\n+"))
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-        val lines = if (rawSentences.isEmpty()) {
-            listOf(narration.trim().ifBlank { "Kisah sejarah Nusantara." })
-        } else {
-            rawSentences
-        }
-        val sliceMs = (totalDurationMs / lines.size).coerceAtLeast(1500L)
-        return lines.mapIndexed { idx, line ->
-            val start = idx * sliceMs
-            val end = if (idx == lines.lastIndex) totalDurationMs.coerceAtLeast(start + 1500L) else (idx + 1) * sliceMs
-            SubtitleCue(startMs = start, endMs = end, text = line.take(300))
-        }
-    }
-
-    private fun compactSubtitlesForFirestore(cues: List<SubtitleCue>, totalDurationMs: Long): List<SubtitleCue> {
-        if (cues.size <= 30) {
-            return cues.map { it.copy(text = it.text.take(300)) }
-        }
-        val sampled = (0 until 30).map { i ->
-            val srcIdx = ((i.toDouble() * cues.size) / 30.0)
-                .toInt()
-                .coerceIn(0, cues.lastIndex)
-            cues[srcIdx].copy(text = cues[srcIdx].text.take(300))
-        }
-        return recalibrateSubtitles(sampled, totalDurationMs)
-    }
-
-    private fun recalibrateSubtitles(cues: List<SubtitleCue>, totalDurationMs: Long): List<SubtitleCue> {
-        if (cues.isEmpty()) return emptyList()
-        val oldTotal = cues.maxOf { it.endMs }.coerceAtLeast(1000L)
-        return cues.mapIndexed { idx, cue ->
-            val start = (cue.startMs * totalDurationMs) / oldTotal
-            val end = if (idx == cues.lastIndex) {
-                totalDurationMs
-            } else {
-                ((cue.endMs * totalDurationMs) / oldTotal).coerceAtLeast(start + 400L)
-            }
-            cue.copy(startMs = start, endMs = end)
-        }
-    }
-
-    private fun combineWavsTo44100Mono(
-        wavFiles: List<File>,
-        durationsMs: List<Long>,
-        outputWavFile: File,
-    ) {
-        val targetRate = 44100
-        val outStream = ByteArrayOutputStream()
-        wavFiles.forEachIndexed { idx, wavFile ->
-            val targetDurMs = durationsMs.getOrElse(idx) { 5000L }.coerceAtLeast(1000L)
-            val targetCount = ((targetDurMs * targetRate) / 1000L).toInt().coerceAtLeast(targetRate)
-            val resampled = ShortArray(targetCount)
-
-            if (wavFile.exists() && wavFile.length() > 44L) {
-                runCatching {
-                    val bytes = wavFile.readBytes()
-                    val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-                    val channels = bb.getShort(22).toInt().coerceIn(1, 2)
-                    val srcRate = bb.getInt(24).coerceIn(8000, 96000)
-
-                    var dataOffset = 44
-                    var dataSize = (bytes.size - 44).coerceAtLeast(0)
-                    var pos = 12
-                    while (pos + 8 <= bytes.size) {
-                        val chunkId = String(bytes, pos, 4)
-                        val chunkSize = bb.getInt(pos + 4).coerceAtLeast(0)
-                        if (chunkId == "data") {
-                            dataOffset = pos + 8
-                            dataSize = chunkSize.coerceAtMost(bytes.size - dataOffset)
-                            break
-                        }
-                        pos += 8 + chunkSize
-                    }
-
-                    val srcFrameCount = dataSize / (2 * channels)
-                    if (srcFrameCount > 0) {
-                        val srcMono = ShortArray(srcFrameCount)
-                        for (i in 0 until srcFrameCount) {
-                            val byteIdx = dataOffset + i * 2 * channels
-                            if (byteIdx + 1 < bytes.size) {
-                                srcMono[i] = bb.getShort(byteIdx)
-                            }
-                        }
-                        val ratio = srcRate.toDouble() / targetRate.toDouble()
-                        val copyCount = ((srcFrameCount.toDouble() / ratio).toInt()).coerceAtMost(targetCount)
-                        for (i in 0 until copyCount) {
-                            val srcPos = i * ratio
-                            val i0 = srcPos.toInt().coerceIn(0, srcFrameCount - 1)
-                            val i1 = (i0 + 1).coerceIn(0, srcFrameCount - 1)
-                            val frac = srcPos - i0
-                            val sample = srcMono[i0] * (1.0 - frac) + srcMono[i1] * frac
-                            resampled[i] = sample.roundToInt()
-                                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                                .toShort()
-                        }
-                    }
-                }
-            }
-
-            val chunkBytes = ByteArray(resampled.size * 2)
-            val outBb = ByteBuffer.wrap(chunkBytes).order(ByteOrder.LITTLE_ENDIAN)
-            for (sample in resampled) {
-                outBb.putShort(sample)
-            }
-            outStream.write(chunkBytes)
-        }
-
-        ModularNarrationTtsAdapter.writePcm16Wav(
-            outputFile = outputWavFile,
-            pcmData = outStream.toByteArray(),
-            sampleRate = targetRate,
-            channels = 1,
-        )
-    }
-
-    private fun buildDraftFromMultiPrompts(
-        rawPrompt: String,
-        selectedSegments: List<ParsedPromptSegment>,
-        template: VideoTemplate,
-    ): GeneratedScriptResult = buildDraftFromTextChunks(
-        rawPrompt = rawPrompt,
-        chunks = selectedSegments.map { it.text },
-        template = template,
-        sourceLabel = "multi-prompt-auto",
-    )
-
-    private fun buildDraftFromTextChunks(
-        rawPrompt: String,
-        chunks: List<String>,
-        template: VideoTemplate,
-        sourceLabel: String,
-    ): GeneratedScriptResult {
-        val safeChunks = chunks.map { it.trim() }.filter { it.isNotBlank() }.ifEmpty {
-            listOf(rawPrompt.trim().ifBlank { "Kisah Sejarah Nusantara" })
-        }
-        val firstHeadline = cleanPromptHeadline(safeChunks.firstOrNull().orEmpty(), 0)
-        val mainTitle = if (firstHeadline.length >= 6) firstHeadline else "Kisah ${safeChunks.size} Bagian"
-        val scenes = safeChunks.mapIndexed { idx, promptBody ->
-            val role = inferRoleFromPrompt(promptBody)
-            val env = inferEnvFromPrompt(promptBody, idx)
-            val action = inferActionFromPrompt(promptBody, idx)
-            val mood = StoryMood.inferFromTextAndAction(
-                title = "",
-                visualPrompt = promptBody,
-                narrationText = promptBody,
-                action = action,
-                env = env,
-            )
-            val wordCount = promptBody.split(Regex("\\s+")).count { it.isNotBlank() }
-            val durMs = ((wordCount / 2.35) * 1000.0).toLong().coerceIn(4_500L, 14_000L)
-            HistoricalScene(
-                index = idx,
-                title = "Bagian ${idx + 1}: ${cleanPromptHeadline(promptBody, idx)}",
-                visualPrompt = promptBody,
-                narrationText = promptBody,
-                eraTag = "${template.title} • Bagian ${idx + 1}/${safeChunks.size}",
-                durationMs = durMs,
-                characterRole = role,
-                characterAction = action,
-                sceneEnvironment = env,
-                sceneMood = mood,
-            )
-        }
-        val fullNarration = scenes.joinToString(" ") { it.narrationText }
-        val totalDur = scenes.sumOf { it.durationMs }.coerceAtLeast(5_000L)
-        return GeneratedScriptResult(
-            title = mainTitle.take(64),
-            eraLabel = "${scenes.size} Panel Narasi Tersinkron",
-            fullNarration = fullNarration,
-            scenes = scenes,
-            subtitles = splitNarrationIntoCues(fullNarration, totalDur),
-            source = sourceLabel,
-            enhancedPrompt = rawPrompt.trim(),
-        )
-    }
-
-    private fun cleanPromptHeadline(text: String, index: Int): String {
-        val cleaned = text
-            .replace(Regex("^[#*\\s\"']+"), "")
-            .replace(Regex("[*]+$"), "")
-            .trim()
-        if (cleaned.isBlank()) return "Adegan ${index + 1}"
-        val beforeSep = cleaned.split(Regex("[:.\\n—–]"), limit = 2).firstOrNull().orEmpty().trim()
-        val words = (if (beforeSep.length in 6..44) beforeSep else cleaned)
-            .split(Regex("\\s+"))
-            .filter { it.isNotBlank() }
-            .take(5)
-            .joinToString(" ")
-        return words.take(40).ifBlank { "Adegan ${index + 1}" }
-    }
-
-    private fun inferRoleFromPrompt(text: String): CharacterRole {
-        val lower = text.lowercase()
-        return when {
-            listOf("raja", "ratu", "sultan", "patih", "maharaja", "istana", "keraton", "putri").any { it in lower } ->
-                CharacterRole.KING_QUEEN
-            listOf("prajurit", "perang", "pedang", "keris", "tombak", "pasukan", "pahlawan", "pejuang").any { it in lower } ->
-                CharacterRole.WARRIOR
-            listOf("ibu", "nenek", "tetua", "orang tua", "bunda").any { it in lower } ->
-                CharacterRole.MOTHER_ELDER
-            listOf("kapal", "laut", "layar", "pelaut", "malin", "dermaga", "samudra").any { it in lower } ->
-                CharacterRole.MALIN_SAILOR
-            else -> CharacterRole.TRAVELER
-        }
-    }
-
-    private fun inferEnvFromPrompt(text: String, index: Int): SceneEnvironment {
-        val lower = text.lowercase()
-        return when {
-            listOf("samudra", "ombak", "laut lepas", "kapal berlayar", "tengah laut").any { it in lower } ->
-                SceneEnvironment.OCEAN
-            listOf("pelabuhan", "dermaga", "pantai", "pesisir").any { it in lower } ->
-                SceneEnvironment.HARBOR
-            listOf("istana", "kerajaan", "keraton", "singgasana", "benteng", "candi").any { it in lower } ->
-                SceneEnvironment.KINGDOM
-            listOf("hutan", "gunung", "rimba", "lembah", "sungai").any { it in lower } ->
-                SceneEnvironment.FOREST
-            listOf("desa", "kampung", "pasar", "rumah", "gubuk").any { it in lower } ->
-                SceneEnvironment.VILLAGE
-            else -> SceneEnvironment.entries[index % SceneEnvironment.entries.size]
-        }
-    }
-
-    private fun inferActionFromPrompt(text: String, index: Int): CharacterAction {
-        val lower = text.lowercase()
-        return when {
-            listOf("perang", "bertarung", "serang", "pedang", "badai", "gempur", "marah", "konflik").any { it in lower } ->
-                CharacterAction.BATTLE
-            listOf("berlayar", "kapal", "mendayung", "mengarungi", "berangkat").any { it in lower } ->
-                CharacterAction.SAILING
-            listOf("berlutut", "menangis", "sujud", "menyesal", "duka", "doa", "batu", "terkutuk").any { it in lower } ->
-                CharacterAction.KNEELING
-            listOf("sumpah", "pidato", "berkata", "berseru", "pengumuman", "deklarasi").any { it in lower } ->
-                CharacterAction.SPEECH
-            listOf("istana", "singgasana", "kerajaan", "upacara", "mahkota", "agung").any { it in lower } ->
-                CharacterAction.ROYAL_COURT
-            else -> CharacterAction.entries[index % CharacterAction.entries.size]
-        }
-    }
+    fun splitNarrationIntoCues(narration: String, totalDurationMs: Long): List<SubtitleCue> =
+        Companion.splitNarrationIntoCues(narration, totalDurationMs)
 
     override fun onCleared() {
         super.onCleared()
@@ -2472,6 +2359,249 @@ class StudioViewModel(
     }
 
     companion object {
+        fun splitNarrationIntoCues(narration: String, totalDurationMs: Long): List<SubtitleCue> {
+            val rawSentences = narration.split(Regex("(?<=[.!?])\\s+|\\n+"))
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+            val lines = if (rawSentences.isEmpty()) {
+                listOf(narration.trim().ifBlank { "Kisah sejarah Nusantara." })
+            } else {
+                rawSentences
+            }
+            val sliceMs = (totalDurationMs / lines.size).coerceAtLeast(1500L)
+            return lines.mapIndexed { idx, line ->
+                val start = idx * sliceMs
+                val end = if (idx == lines.lastIndex) totalDurationMs.coerceAtLeast(start + 1500L) else (idx + 1) * sliceMs
+                SubtitleCue(startMs = start, endMs = end, text = line.take(300))
+            }
+        }
+
+        internal fun compactSubtitlesForFirestore(cues: List<SubtitleCue>, totalDurationMs: Long): List<SubtitleCue> {
+            if (cues.size <= 30) {
+                return cues.map { it.copy(text = it.text.take(300)) }
+            }
+            val sampled = (0 until 30).map { i ->
+                val srcIdx = ((i.toDouble() * cues.size) / 30.0)
+                    .toInt()
+                    .coerceIn(0, cues.lastIndex)
+                cues[srcIdx].copy(text = cues[srcIdx].text.take(300))
+            }
+            return recalibrateSubtitles(sampled, totalDurationMs)
+        }
+
+        internal fun recalibrateSubtitles(cues: List<SubtitleCue>, totalDurationMs: Long): List<SubtitleCue> {
+            if (cues.isEmpty()) return emptyList()
+            val oldTotal = cues.maxOf { it.endMs }.coerceAtLeast(1000L)
+            return cues.mapIndexed { idx, cue ->
+                val start = (cue.startMs * totalDurationMs) / oldTotal
+                val end = if (idx == cues.lastIndex) {
+                    totalDurationMs
+                } else {
+                    ((cue.endMs * totalDurationMs) / oldTotal).coerceAtLeast(start + 400L)
+                }
+                cue.copy(startMs = start, endMs = end)
+            }
+        }
+
+        internal fun combineWavsTo44100Mono(
+            wavFiles: List<File>,
+            durationsMs: List<Long>,
+            outputWavFile: File,
+        ) {
+            val targetRate = 44100
+            val outStream = ByteArrayOutputStream()
+            wavFiles.forEachIndexed { idx, wavFile ->
+                val targetDurMs = durationsMs.getOrElse(idx) { 5000L }.coerceAtLeast(1000L)
+                val targetCount = ((targetDurMs * targetRate) / 1000L).toInt().coerceAtLeast(targetRate)
+                val resampled = ShortArray(targetCount)
+
+                if (wavFile.exists() && wavFile.length() > 44L) {
+                    runCatching {
+                        val bytes = wavFile.readBytes()
+                        val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                        val channels = bb.getShort(22).toInt().coerceIn(1, 2)
+                        val srcRate = bb.getInt(24).coerceIn(8000, 96000)
+
+                        var dataOffset = 44
+                        var dataSize = (bytes.size - 44).coerceAtLeast(0)
+                        var pos = 12
+                        while (pos + 8 <= bytes.size) {
+                            val chunkId = String(bytes, pos, 4)
+                            val chunkSize = bb.getInt(pos + 4).coerceAtLeast(0)
+                            if (chunkId == "data") {
+                                dataOffset = pos + 8
+                                dataSize = chunkSize.coerceAtMost(bytes.size - dataOffset)
+                                break
+                            }
+                            pos += 8 + chunkSize
+                        }
+
+                        val srcFrameCount = dataSize / (2 * channels)
+                        if (srcFrameCount > 0) {
+                            val srcMono = ShortArray(srcFrameCount)
+                            for (i in 0 until srcFrameCount) {
+                                val byteIdx = dataOffset + i * 2 * channels
+                                if (byteIdx + 1 < bytes.size) {
+                                    srcMono[i] = bb.getShort(byteIdx)
+                                }
+                            }
+                            val ratio = srcRate.toDouble() / targetRate.toDouble()
+                            val copyCount = ((srcFrameCount.toDouble() / ratio).toInt()).coerceAtMost(targetCount)
+                            for (i in 0 until copyCount) {
+                                val srcPos = i * ratio
+                                val i0 = srcPos.toInt().coerceIn(0, srcFrameCount - 1)
+                                val i1 = (i0 + 1).coerceIn(0, srcFrameCount - 1)
+                                val frac = srcPos - i0
+                                val sample = srcMono[i0] * (1.0 - frac) + srcMono[i1] * frac
+                                resampled[i] = sample.roundToInt()
+                                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                                    .toShort()
+                            }
+                        }
+                    }
+                }
+
+                val chunkBytes = ByteArray(resampled.size * 2)
+                val outBb = ByteBuffer.wrap(chunkBytes).order(ByteOrder.LITTLE_ENDIAN)
+                for (sample in resampled) {
+                    outBb.putShort(sample)
+                }
+                outStream.write(chunkBytes)
+            }
+
+            ModularNarrationTtsAdapter.writePcm16Wav(
+                outputFile = outputWavFile,
+                pcmData = outStream.toByteArray(),
+                sampleRate = targetRate,
+                channels = 1,
+            )
+        }
+
+        internal fun buildDraftFromMultiPrompts(
+            rawPrompt: String,
+            selectedSegments: List<ParsedPromptSegment>,
+            template: VideoTemplate,
+        ): GeneratedScriptResult = buildDraftFromTextChunks(
+            rawPrompt = rawPrompt,
+            chunks = selectedSegments.map { it.text },
+            template = template,
+            sourceLabel = "multi-prompt-auto",
+        )
+
+        internal fun buildDraftFromTextChunks(
+            rawPrompt: String,
+            chunks: List<String>,
+            template: VideoTemplate,
+            sourceLabel: String,
+        ): GeneratedScriptResult {
+            val safeChunks = chunks.map { it.trim() }.filter { it.isNotBlank() }.ifEmpty {
+                listOf(rawPrompt.trim().ifBlank { "Kisah Sejarah Nusantara" })
+            }
+            val firstHeadline = cleanPromptHeadline(safeChunks.firstOrNull().orEmpty(), 0)
+            val mainTitle = if (firstHeadline.length >= 6) firstHeadline else "Kisah ${safeChunks.size} Bagian"
+            val scenes = safeChunks.mapIndexed { idx, promptBody ->
+                val role = inferRoleFromPrompt(promptBody)
+                val env = inferEnvFromPrompt(promptBody, idx)
+                val action = inferActionFromPrompt(promptBody, idx)
+                val mood = StoryMood.inferFromTextAndAction(
+                    title = "",
+                    visualPrompt = promptBody,
+                    narrationText = promptBody,
+                    action = action,
+                    env = env,
+                )
+                val wordCount = promptBody.split(Regex("\\s+")).count { it.isNotBlank() }
+                val durMs = ((wordCount / 2.35) * 1000.0).toLong().coerceIn(4_500L, 14_000L)
+                HistoricalScene(
+                    index = idx,
+                    title = "Bagian ${idx + 1}: ${cleanPromptHeadline(promptBody, idx)}",
+                    visualPrompt = promptBody,
+                    narrationText = promptBody,
+                    eraTag = "${template.title} • Bagian ${idx + 1}/${safeChunks.size}",
+                    durationMs = durMs,
+                    characterRole = role,
+                    characterAction = action,
+                    sceneEnvironment = env,
+                    sceneMood = mood,
+                )
+            }
+            val fullNarration = scenes.joinToString(" ") { it.narrationText }
+            val totalDur = scenes.sumOf { it.durationMs }.coerceAtLeast(5_000L)
+            return GeneratedScriptResult(
+                title = mainTitle.take(64),
+                eraLabel = "${scenes.size} Panel Narasi Tersinkron",
+                fullNarration = fullNarration,
+                scenes = scenes,
+                subtitles = splitNarrationIntoCues(fullNarration, totalDur),
+                source = sourceLabel,
+                enhancedPrompt = rawPrompt.trim(),
+            )
+        }
+
+        private fun cleanPromptHeadline(text: String, index: Int): String {
+            val cleaned = text
+                .replace(Regex("^[#*\\s\"']+"), "")
+                .replace(Regex("[*]+$"), "")
+                .trim()
+            if (cleaned.isBlank()) return "Adegan ${index + 1}"
+            val beforeSep = cleaned.split(Regex("[:.\\n—–]"), limit = 2).firstOrNull().orEmpty().trim()
+            val words = (if (beforeSep.length in 6..44) beforeSep else cleaned)
+                .split(Regex("\\s+"))
+                .filter { it.isNotBlank() }
+                .take(5)
+                .joinToString(" ")
+            return words.take(40).ifBlank { "Adegan ${index + 1}" }
+        }
+
+        private fun inferRoleFromPrompt(text: String): CharacterRole {
+            val lower = text.lowercase()
+            return when {
+                listOf("raja", "ratu", "sultan", "patih", "maharaja", "istana", "keraton", "putri").any { it in lower } ->
+                    CharacterRole.KING_QUEEN
+                listOf("prajurit", "perang", "pedang", "keris", "tombak", "pasukan", "pahlawan", "pejuang").any { it in lower } ->
+                    CharacterRole.WARRIOR
+                listOf("ibu", "nenek", "tetua", "orang tua", "bunda").any { it in lower } ->
+                    CharacterRole.MOTHER_ELDER
+                listOf("kapal", "laut", "layar", "pelaut", "malin", "dermaga", "samudra").any { it in lower } ->
+                    CharacterRole.MALIN_SAILOR
+                else -> CharacterRole.TRAVELER
+            }
+        }
+
+        private fun inferEnvFromPrompt(text: String, index: Int): SceneEnvironment {
+            val lower = text.lowercase()
+            return when {
+                listOf("samudra", "ombak", "laut lepas", "kapal berlayar", "tengah laut").any { it in lower } ->
+                    SceneEnvironment.OCEAN
+                listOf("pelabuhan", "dermaga", "pantai", "pesisir").any { it in lower } ->
+                    SceneEnvironment.HARBOR
+                listOf("istana", "kerajaan", "keraton", "singgasana", "benteng", "candi").any { it in lower } ->
+                    SceneEnvironment.KINGDOM
+                listOf("hutan", "gunung", "rimba", "lembah", "sungai").any { it in lower } ->
+                    SceneEnvironment.FOREST
+                listOf("desa", "kampung", "pasar", "rumah", "gubuk").any { it in lower } ->
+                    SceneEnvironment.VILLAGE
+                else -> SceneEnvironment.entries[index % SceneEnvironment.entries.size]
+            }
+        }
+
+        private fun inferActionFromPrompt(text: String, index: Int): CharacterAction {
+            val lower = text.lowercase()
+            return when {
+                listOf("perang", "bertarung", "serang", "pedang", "badai", "gempur", "marah", "konflik").any { it in lower } ->
+                    CharacterAction.BATTLE
+                listOf("berlayar", "kapal", "mendayung", "mengarungi", "berangkat").any { it in lower } ->
+                    CharacterAction.SAILING
+                listOf("berlutut", "menangis", "sujud", "menyesal", "duka", "doa", "batu", "terkutuk").any { it in lower } ->
+                    CharacterAction.KNEELING
+                listOf("sumpah", "pidato", "berkata", "berseru", "pengumuman", "deklarasi").any { it in lower } ->
+                    CharacterAction.SPEECH
+                listOf("istana", "singgasana", "kerajaan", "upacara", "mahkota", "agung").any { it in lower } ->
+                    CharacterAction.ROYAL_COURT
+                else -> CharacterAction.entries[index % CharacterAction.entries.size]
+            }
+        }
+
         private val LABELED_LINE_REGEX = Regex(
             """^\s*(?:[#*•>\-\s]*)?(?:\*{1,2})?(?:prompt|bagian|adegan|panel|scene|part|episode|video|segmen|clip)\s*#?\s*\d+\b(?:\s*\*{1,2})?(?:\s*[:.)\-–—]\s*|\s*$)?(.*)$""",
             RegexOption.IGNORE_CASE,

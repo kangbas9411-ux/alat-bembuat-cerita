@@ -1342,11 +1342,11 @@ class Mp4VideoAssembler(private val context: Context) {
             CaptionPositionOption.CENTER -> 0.50f
             CaptionPositionOption.BOTTOM -> 0.84f
         }
-        val centerX = (spec.captionPosX ?: 0.5f).coerceIn(0.08f, 0.92f) * frameW
-        val centerY = (spec.captionPosY ?: defaultYFrac).coerceIn(0.08f, 0.92f) * frameH
+        val centerX = (spec.captionPosX ?: 0.5f).coerceIn(0.02f, 0.98f) * frameW
+        val centerY = (spec.captionPosY ?: defaultYFrac).coerceIn(0.02f, 0.98f) * frameH
 
-        val boxLeft = (centerX - boxW / 2f).coerceIn(10f, (frameW - boxW - 10f).coerceAtLeast(10f))
-        val boxTop = (centerY - boxH / 2f).coerceIn(10f, (frameH - boxH - 10f).coerceAtLeast(10f))
+        val boxLeft = (centerX - boxW / 2f).coerceIn(4f, (frameW - boxW - 4f).coerceAtLeast(4f))
+        val boxTop = (centerY - boxH / 2f).coerceIn(4f, (frameH - boxH - 4f).coerceAtLeast(4f))
 
         when (spec.captionBoxStyle) {
             CaptionBoxStyleOption.PILL_DARK -> {

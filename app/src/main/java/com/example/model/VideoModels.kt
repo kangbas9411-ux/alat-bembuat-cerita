@@ -807,12 +807,46 @@ enum class VideoAspectRatio(
     PORTRAIT_9_16(
         id = "9:16",
         label = "9:16",
-        subtitle = "Vertikal (Shorts / Reels / TikTok)",
+        subtitle = "Vertikal (Reels / TikTok / Shorts)",
         ratioValue = 9f / 16f,
         widthPx = 432,
         heightPx = 768,
         apiValue = "9:16",
+    ),
+    FACEBOOK_4_5(
+        id = "4:5",
+        label = "4:5 FB",
+        subtitle = "Feed Facebook (4:5 Vertikal)",
+        ratioValue = 4f / 5f,
+        widthPx = 576,
+        heightPx = 720,
+        apiValue = "4:5",
+    ),
+    SQUARE_1_1(
+        id = "1:1",
+        label = "1:1 FB",
+        subtitle = "Kotak Facebook (1:1 Feed)",
+        ratioValue = 1f,
+        widthPx = 640,
+        heightPx = 640,
+        apiValue = "1:1",
     );
+
+    val genWidthPx: Int
+        get() = when (this) {
+            PORTRAIT_9_16 -> 512
+            FACEBOOK_4_5 -> 640
+            SQUARE_1_1 -> 768
+            LANDSCAPE_16_9 -> 896
+        }
+
+    val genHeightPx: Int
+        get() = when (this) {
+            PORTRAIT_9_16 -> 896
+            FACEBOOK_4_5 -> 800
+            SQUARE_1_1 -> 768
+            LANDSCAPE_16_9 -> 512
+        }
 
     companion object {
         fun fromId(id: String): VideoAspectRatio =

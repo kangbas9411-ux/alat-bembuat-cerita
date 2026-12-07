@@ -144,9 +144,9 @@ class ModularVideoVisualAdapter : VideoVisualGeneratorAdapter {
 
         // Option 1: Optional Gemini AI Image Generation (requires Firebase Blaze plan)
         if (!config.economyMode && config.useGeminiImageGen) {
-            val activeModel = if (ratio == VideoAspectRatio.PORTRAIT_9_16) portraitGeminiImageModel else landscapeGeminiImageModel
-            val aiW = if (ratio == VideoAspectRatio.PORTRAIT_9_16) 512 else 896
-            val aiH = if (ratio == VideoAspectRatio.PORTRAIT_9_16) 896 else 512
+            val activeModel = if (ratio == VideoAspectRatio.PORTRAIT_9_16 || ratio == VideoAspectRatio.FACEBOOK_4_5) portraitGeminiImageModel else landscapeGeminiImageModel
+            val aiW = ratio.genWidthPx
+            val aiH = ratio.genHeightPx
             val aiAssets = mutableListOf<SceneVisualAsset>()
             for (scene in scenes) {
                 val promptText = "${template.title} historical illustration (${ratio.apiValue}), dramatic Nusantara cinema lighting, mood ${scene.sceneMood.label}, characters in action: ${scene.visualPrompt}"
@@ -611,8 +611,8 @@ class ModularVideoVisualAdapter : VideoVisualGeneratorAdapter {
                 val bytes = imgResp.body?.bytes() ?: throw IllegalStateException("Keyframe kosong")
                 val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                     ?: throw IllegalStateException("Gagal decode keyframe")
-                val targetW = if (ratio == VideoAspectRatio.PORTRAIT_9_16) 512 else 896
-                val targetH = if (ratio == VideoAspectRatio.PORTRAIT_9_16) 896 else 512
+                val targetW = ratio.genWidthPx
+                val targetH = ratio.genHeightPx
                 val scaled = centerCropScale(decoded, targetW, targetH)
                 if (scaled !== decoded) decoded.recycle()
                 return scenes.mapIndexed { idx, scene ->
@@ -629,8 +629,8 @@ class ModularVideoVisualAdapter : VideoVisualGeneratorAdapter {
         importedMedia: List<ImportedSceneMedia>,
         ratio: VideoAspectRatio = VideoAspectRatio.LANDSCAPE_16_9,
     ): List<SceneVisualAsset> {
-        val targetW = if (ratio == VideoAspectRatio.PORTRAIT_9_16) 512 else 896
-        val targetH = if (ratio == VideoAspectRatio.PORTRAIT_9_16) 896 else 512
+        val targetW = ratio.genWidthPx
+        val targetH = ratio.genHeightPx
         val decodedCache = mutableMapOf<String, Pair<Bitmap, List<Bitmap>?>>()
         val usedKeys = mutableSetOf<String>()
         return scenes.mapIndexed { idx, scene ->
@@ -747,8 +747,8 @@ class ModularVideoVisualAdapter : VideoVisualGeneratorAdapter {
         template: VideoTemplate,
         ratio: VideoAspectRatio = VideoAspectRatio.LANDSCAPE_16_9,
     ): List<SceneVisualAsset> {
-        val width = if (ratio == VideoAspectRatio.PORTRAIT_9_16) 512 else 896
-        val height = if (ratio == VideoAspectRatio.PORTRAIT_9_16) 896 else 512
+        val width = ratio.genWidthPx
+        val height = ratio.genHeightPx
         return scenes.mapIndexed { idx, scene ->
             val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)

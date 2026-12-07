@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.api.tts.ProceduralMusicSynthesizer
 import com.example.api.video.SceneVisualAsset
 import com.example.data.SettingsDataStore
+import com.example.data.VideoFileStorage
 import com.example.model.ApiKeyCreditEntry
 import com.example.model.BatchOutputMode
 import com.example.model.CaptionBoxStyleOption
@@ -16,12 +17,16 @@ import com.example.model.HistoricalScene
 import com.example.model.IntegratedPlatform
 import com.example.model.LocalApiConfig
 import com.example.model.NarrationMusicMood
+import com.example.model.NarrationVoiceOption
 import com.example.model.StoryMood
 import com.example.model.VideoAspectRatio
 import com.example.model.VideoProject
 import com.example.model.VideoProviderOption
 import com.example.model.parseUnifiedApiKeysInput
 import com.example.render.AnimatedGifExporter
+import com.example.service.PendingGenerationJob
+import com.example.service.PendingGenerationStore
+import com.example.ui.components.STUDIO_CAPTION_COLOR_PALETTE
 import com.example.ui.components.StudioQuickTool
 import com.example.ui.components.computeCornerDragCaptionSizeSp
 import com.example.ui.components.computePinchedCaptionSizeSp
@@ -183,15 +188,19 @@ class StudioConfigAndCaptionTest {
     }
 
     @Test
-    fun `aspect ratios 16_9 and 9_16 have valid MediaCodec dimensions and persist in DataStore`() = runBlocking {
+    fun `aspect ratios 16_9 9_16 4_5 and 1_1 have valid MediaCodec dimensions and persist in DataStore`() = runBlocking {
         assertEquals(768, VideoAspectRatio.LANDSCAPE_16_9.widthPx)
         assertEquals(432, VideoAspectRatio.LANDSCAPE_16_9.heightPx)
         assertEquals(432, VideoAspectRatio.PORTRAIT_9_16.widthPx)
         assertEquals(768, VideoAspectRatio.PORTRAIT_9_16.heightPx)
-        assertEquals(0, VideoAspectRatio.LANDSCAPE_16_9.widthPx % 16)
-        assertEquals(0, VideoAspectRatio.LANDSCAPE_16_9.heightPx % 16)
-        assertEquals(0, VideoAspectRatio.PORTRAIT_9_16.widthPx % 16)
-        assertEquals(0, VideoAspectRatio.PORTRAIT_9_16.heightPx % 16)
+        assertEquals(576, VideoAspectRatio.FACEBOOK_4_5.widthPx)
+        assertEquals(720, VideoAspectRatio.FACEBOOK_4_5.heightPx)
+        assertEquals(640, VideoAspectRatio.SQUARE_1_1.widthPx)
+        assertEquals(640, VideoAspectRatio.SQUARE_1_1.heightPx)
+        VideoAspectRatio.entries.forEach { ratio ->
+            assertEquals(0, ratio.widthPx % 16)
+            assertEquals(0, ratio.heightPx % 16)
+        }
 
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = SettingsDataStore(context)
@@ -320,5 +329,96 @@ class StudioConfigAndCaptionTest {
     fun `studio quick icon toolbar includes aspect ratio and music tools`() {
         assertTrue(StudioQuickTool.entries.contains(StudioQuickTool.RATIO))
         assertTrue(StudioQuickTool.entries.contains(StudioQuickTool.MUSIC))
+    }
+
+    @Test
+    fun `caption color palette includes Hitam #000000 and DataStore persists edge coordinates`() = runBlocking {
+        assertTrue(STUDIO_CAPTION_COLOR_PALETTE.any { it.first == "#000000" && it.second == "Hitam" })
+        assertTrue(STUDIO_CAPTION_COLOR_PALETTE.any { it.first == "#263238" })
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = SettingsDataStore(context)
+        store.updateConfig(
+            LocalApiConfig(
+                captionColorHex = "#000000",
+                captionPosX = 0.02f,
+                captionPosY = 0.98f,
+            )
+        )
+        val loaded = store.configFlow.first()
+        assertEquals("#000000", loaded.captionColorHex)
+        assertEquals(0.02f, loaded.captionPosX, 0.001f)
+        assertEquals(0.98f, loaded.captionPosY, 0.001f)
+    }
+
+    @Test
+    fun `pending generation store round-trips background jobs and pending deliveries per userId`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = PendingGenerationStore(context)
+        val userId = "user_sync_test_1"
+        store.clearPendingJob(userId)
+        store.clearPendingDeliveries(userId)
+
+        val job = PendingGenerationJob(
+            jobId = "job_12345",
+            userId = userId,
+            rawPrompt = "Prompt 1: Sejarah Majapahit.\nPrompt 2: Sumpah Palapa.",
+            templateId = "sinematik",
+            batchModeId = BatchOutputMode.COMBINED_ONE.id,
+            targetVideoCount = 2,
+            aspectRatioId = VideoAspectRatio.FACEBOOK_4_5.id,
+            animateImagesAsGif = true,
+            musicMoodId = NarrationMusicMood.AUTO_CERITA.id,
+            musicVolume = 0.30f,
+            voiceId = NarrationVoiceOption.NARATOR_WIBAWA.id,
+            selectedCustomVoiceId = "bundled_salma_2",
+            captionFontId = CaptionFontOption.CINZEL.id,
+            captionPositionId = "bottom",
+            captionSizeSp = 18,
+            captionColorHex = "#000000",
+            captionBoxStyleId = CaptionBoxStyleOption.MINIMAL_SHADOW.id,
+            captionTextShapeId = CaptionTextShape.NORMAL.id,
+            captionPosX = 0.02f,
+            captionPosY = 0.98f,
+            economyMode = true,
+            selectedMultiSegments = listOf("Sejarah Majapahit.", "Sumpah Palapa."),
+        )
+        store.savePendingJob(job)
+        val loadedJob = store.loadPendingJob(userId)
+        assertEquals("job_12345", loadedJob?.jobId)
+        assertEquals(VideoAspectRatio.FACEBOOK_4_5, loadedJob?.resolveAspectRatio())
+        assertEquals("bundled_salma_2", loadedJob?.selectedCustomVoiceId)
+        assertEquals("#000000", loadedJob?.captionColorHex)
+        assertEquals(0.02f, loadedJob?.captionPosX ?: 0f, 0.001f)
+        assertEquals(0.98f, loadedJob?.captionPosY ?: 0f, 0.001f)
+        assertEquals(2, loadedJob?.selectedMultiSegments?.size)
+
+        val delivery = VideoProject(
+            userId = userId,
+            title = "Hasil Latar Belakang",
+            prompt = "Sejarah Majapahit",
+            localFileName = "bg_test_1.mp4",
+        )
+        store.savePendingDeliveries(userId, listOf(delivery))
+        val deliveries = store.loadPendingDeliveries(userId)
+        assertEquals(1, deliveries.size)
+        assertEquals("bg_test_1.mp4", deliveries.first().localFileName)
+
+        store.clearPendingJob(userId)
+        store.clearPendingDeliveries(userId)
+        assertEquals(null, store.loadPendingJob(userId))
+        assertTrue(store.loadPendingDeliveries(userId).isEmpty())
+    }
+
+    @Test
+    fun `bundled salma voices are configured with female default spec for consistent synthesis`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val specs = VideoFileStorage(context).bundledVoiceSpecs
+        val salma2 = specs.first { it.stableId == "bundled_salma_2" }
+        val salma1 = specs.first { it.stableId == "bundled_salma_1" }
+        val salma3 = specs.first { it.stableId == "bundled_salma_3" }
+        assertFalse(salma1.preferMaleDefault)
+        assertFalse(salma2.preferMaleDefault)
+        assertFalse(salma3.preferMaleDefault)
     }
 }

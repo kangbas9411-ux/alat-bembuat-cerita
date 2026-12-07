@@ -1,15 +1,21 @@
 package com.example
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -205,6 +211,7 @@ private fun MainStudioScaffold(
                     mp4Assembler = Mp4VideoAssembler(app),
                     currentUserEmail = user.email.orEmpty(),
                     currentUserDisplayName = user.displayName.orEmpty(),
+                    appContext = app,
                 )
             }
         }
@@ -241,6 +248,9 @@ private fun MainStudioScaffold(
     val pendingSharedUris by pendingSharedUrisFlow.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { /* Background render runs regardless of notification permission decision */ }
 
     LaunchedEffect(pendingSharedUris) {
         if (pendingSharedUris.isNotEmpty()) {
@@ -482,7 +492,17 @@ private fun MainStudioScaffold(
                                 )
                             }
                         },
-                        onGenerateClick = studioViewModel::generateHistoricalVideo,
+                        onGenerateClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.POST_NOTIFICATIONS
+                                ) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            studioViewModel.generateHistoricalVideo()
+                        },
                         onDownloadMp4 = studioViewModel::downloadProjectMp4,
                         onShareMp4 = { proj ->
                             studioViewModel.buildShareIntent(proj)?.let { shareIntent ->

@@ -89,8 +89,8 @@ class SettingsDataStore(private val context: Context) {
             captionSizeSp = (prefs[Keys.CAPTION_SIZE_SP] ?: 18).coerceIn(8, 32),
             captionColorHex = (prefs[Keys.CAPTION_COLOR_HEX] ?: "#FFF7E6").ifBlank { "#FFF7E6" },
             captionTextShape = CaptionTextShape.fromId(prefs[Keys.CAPTION_TEXT_SHAPE] ?: CaptionTextShape.NORMAL.id),
-            captionPosX = (prefs[Keys.CAPTION_POS_X] ?: 0.5f).coerceIn(0.08f, 0.92f),
-            captionPosY = (prefs[Keys.CAPTION_POS_Y] ?: 0.84f).coerceIn(0.08f, 0.92f),
+            captionPosX = (prefs[Keys.CAPTION_POS_X] ?: 0.5f).coerceIn(0.02f, 0.98f),
+            captionPosY = (prefs[Keys.CAPTION_POS_Y] ?: 0.84f).coerceIn(0.02f, 0.98f),
             useGeminiImageGen = prefs[Keys.USE_GEMINI_IMAGE_GEN] ?: false,
             narrationVoice = NarrationVoiceOption.fromId(prefs[Keys.NARRATION_VOICE] ?: NarrationVoiceOption.NARATOR_WIBAWA.id),
             batchOutputMode = BatchOutputMode.fromId(prefs[Keys.BATCH_OUTPUT_MODE] ?: BatchOutputMode.COMBINED_ONE.id),
@@ -124,8 +124,8 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.CAPTION_SIZE_SP] = config.captionSizeSp.coerceIn(8, 32)
             prefs[Keys.CAPTION_COLOR_HEX] = config.captionColorHex.ifBlank { "#FFF7E6" }
             prefs[Keys.CAPTION_TEXT_SHAPE] = config.captionTextShape.id
-            prefs[Keys.CAPTION_POS_X] = config.captionPosX.coerceIn(0.08f, 0.92f)
-            prefs[Keys.CAPTION_POS_Y] = config.captionPosY.coerceIn(0.08f, 0.92f)
+            prefs[Keys.CAPTION_POS_X] = config.captionPosX.coerceIn(0.02f, 0.98f)
+            prefs[Keys.CAPTION_POS_Y] = config.captionPosY.coerceIn(0.02f, 0.98f)
             prefs[Keys.USE_GEMINI_IMAGE_GEN] = config.useGeminiImageGen
             prefs[Keys.NARRATION_VOICE] = config.narrationVoice.id
             prefs[Keys.BATCH_OUTPUT_MODE] = config.batchOutputMode.id

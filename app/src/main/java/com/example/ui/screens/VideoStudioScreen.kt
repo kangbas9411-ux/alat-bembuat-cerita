@@ -350,12 +350,17 @@ fun VideoStudioScreen(
 
     val activeStoryMood = currentPreviewSlide.mood
 
-    val previewFrameModifier = if (selectedAspectRatio == VideoAspectRatio.PORTRAIT_9_16) {
-        Modifier
+    val previewFrameModifier = when (selectedAspectRatio) {
+        VideoAspectRatio.PORTRAIT_9_16 -> Modifier
             .fillMaxWidth(0.62f)
             .aspectRatio(9f / 16f)
-    } else {
-        Modifier
+        VideoAspectRatio.FACEBOOK_4_5 -> Modifier
+            .fillMaxWidth(0.74f)
+            .aspectRatio(4f / 5f)
+        VideoAspectRatio.SQUARE_1_1 -> Modifier
+            .fillMaxWidth(0.78f)
+            .aspectRatio(1f)
+        VideoAspectRatio.LANDSCAPE_16_9 -> Modifier
             .fillMaxWidth()
             .aspectRatio(16f / 9f)
     }

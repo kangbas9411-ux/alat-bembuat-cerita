@@ -254,8 +254,12 @@ object AnimatedGifExporter {
         outputGifFile.parentFile?.mkdirs()
         if (outputGifFile.exists()) outputGifFile.delete()
 
-        val gifW = if (aspectRatio == VideoAspectRatio.PORTRAIT_9_16) 270 else 384
-        val gifH = if (aspectRatio == VideoAspectRatio.PORTRAIT_9_16) 480 else 216
+        val (gifW, gifH) = when (aspectRatio) {
+            VideoAspectRatio.PORTRAIT_9_16 -> 270 to 480
+            VideoAspectRatio.FACEBOOK_4_5 -> 320 to 400
+            VideoAspectRatio.SQUARE_1_1 -> 360 to 360
+            VideoAspectRatio.LANDSCAPE_16_9 -> 384 to 216
+        }
         val safePerScene = framesPerScene.coerceIn(3, 10)
         val totalFrames = (assets.size * safePerScene).coerceIn(4, 48)
         val perSceneCount = (totalFrames / assets.size).coerceAtLeast(2)
