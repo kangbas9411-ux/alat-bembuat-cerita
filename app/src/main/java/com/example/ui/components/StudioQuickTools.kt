@@ -272,6 +272,10 @@ fun StudioQuickVoicePanel(
     onSelectCustomVoice: (CustomVoiceEntry) -> Unit,
     onPreviewCustomVoice: (CustomVoiceEntry) -> Unit,
     onRemoveCustomVoice: (String) -> Unit,
+    onTestVoiceNarration: () -> Unit = {
+        if (selectedCustomVoice != null) onPreviewCustomVoice(selectedCustomVoice)
+        else onPreviewVoice(selectedVoice)
+    },
 ) {
     val maleCount = NarrationVoiceOption.entries.count { it.preferMale }
     val femaleCount = NarrationVoiceOption.entries.count { !it.preferMale }
@@ -310,17 +314,14 @@ fun StudioQuickVoicePanel(
                     Text("Kirim Suara", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                 }
                 TextButton(
-                    onClick = {
-                        if (selectedCustomVoice != null) onPreviewCustomVoice(selectedCustomVoice)
-                        else onPreviewVoice(selectedVoice)
-                    },
+                    onClick = onTestVoiceNarration,
                     enabled = !isGenerating,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                     modifier = Modifier.testTag("preview_voice_button"),
                 ) {
-                    Icon(Icons.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.VolumeUp, contentDescription = "Tes pembacaan narasi", modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(3.dp))
-                    Text("Tes", style = MaterialTheme.typography.labelMedium)
+                    Text("Tes Baca", style = MaterialTheme.typography.labelMedium)
                 }
             }
         }

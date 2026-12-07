@@ -425,6 +425,7 @@ private fun MainStudioScaffold(
                         onSelectCustomVoice = studioViewModel::selectCustomVoice,
                         onPreviewCustomVoice = studioViewModel::previewCustomVoice,
                         onRemoveCustomVoice = studioViewModel::removeCustomVoice,
+                        onTestVoiceNarration = studioViewModel::testSelectedVoiceNarration,
                         onBatchModeSelect = studioViewModel::selectBatchMode,
                         onSelectBatchProject = studioViewModel::selectActiveProject,
                         onDownloadAllBatch = studioViewModel::downloadAllBatchProjects,

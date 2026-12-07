@@ -193,6 +193,7 @@ fun VideoStudioScreen(
     onSelectCustomVoice: (CustomVoiceEntry) -> Unit = {},
     onPreviewCustomVoice: (CustomVoiceEntry) -> Unit = {},
     onRemoveCustomVoice: (String) -> Unit = {},
+    onTestVoiceNarration: () -> Unit = {},
     onBatchModeSelect: (BatchOutputMode) -> Unit,
     onSelectBatchProject: (VideoProject) -> Unit,
     onDownloadAllBatch: () -> Unit,
@@ -849,6 +850,7 @@ fun VideoStudioScreen(
                                                 onSelectCustomVoice = onSelectCustomVoice,
                                                 onPreviewCustomVoice = onPreviewCustomVoice,
                                                 onRemoveCustomVoice = onRemoveCustomVoice,
+                                                onTestVoiceNarration = onTestVoiceNarration,
                                             )
                                         }
                                         StudioQuickTool.RATIO -> {

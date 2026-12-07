@@ -64,4 +64,13 @@ class ExampleUnitTest {
     assertEquals("bundled_salma_2", job.selectedCustomVoiceId)
     assertEquals("#000000", job.captionColorHex)
   }
+
+  @Test
+  fun samsungAndGoogleTtsGenderDescriptorsAreRecognized() {
+    assertTrue(com.example.api.tts.ModularNarrationTtsAdapter.isExplicitMaleVoiceDescriptor("id-id-x-idd-local"))
+    assertTrue(com.example.api.tts.ModularNarrationTtsAdapter.isExplicitMaleVoiceDescriptor("samsung-id-SMTm00"))
+    assertFalse(com.example.api.tts.ModularNarrationTtsAdapter.isExplicitMaleVoiceDescriptor("samsung-id-SMTf00"))
+    assertTrue(com.example.api.tts.ModularNarrationTtsAdapter.isExplicitFemaleVoiceDescriptor("samsung-id-SMTf00"))
+    assertTrue(com.example.api.tts.ModularNarrationTtsAdapter.isExplicitFemaleVoiceDescriptor("id-id-x-idc-network"))
+  }
 }

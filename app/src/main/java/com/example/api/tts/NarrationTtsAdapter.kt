@@ -76,6 +76,8 @@ interface NarrationTtsAdapter {
 
     fun previewCustomVoice(entry: CustomVoiceEntry)
 
+    fun testNarrationSpeech(text: String, config: LocalApiConfig)
+
     fun previewMusicMood(mood: NarrationMusicMood, volume: Float = 0.28f)
 
     fun stopPreview()
@@ -386,6 +388,54 @@ class ModularNarrationTtsAdapter(
         }
     }
 
+    override fun testNarrationSpeech(text: String, config: LocalApiConfig) {
+        stopPreview()
+        val cleanText = text.trim().ifBlank {
+            val activeLabel = config.selectedCustomVoice?.label ?: config.narrationVoice.label
+            "Salam sejarah Nusantara. Inilah tes pembacaan narasi menggunakan suara $activeLabel."
+        }
+        previewJob = previewScope.launch {
+            val previewDir = File(context.cacheDir, "audio").apply { if (!exists()) mkdirs() }
+            val testWav = File(previewDir, "test_narration_active.wav")
+            val result = synthesizeNarration(
+                text = cleanText,
+                targetDurationMs = 2000L,
+                config = config,
+                outputWavFile = testWav,
+                sceneIndex = 0,
+            )
+            if (result.providerLabel.startsWith("Mode Hemat") || !testWav.exists() || testWav.length() <= 44L) {
+                if (config.selectedCustomVoice == null) {
+                    withContext(Dispatchers.Main) {
+                        speakDirectPreviewFallback(config.narrationVoice, cleanText)
+                    }
+                }
+                return@launch
+            }
+            withContext(Dispatchers.Main) {
+                runCatching {
+                    val mp = MediaPlayer().apply {
+                        setDataSource(testWav.absolutePath)
+                        prepare()
+                        setOnCompletionListener { player ->
+                            runCatching { player.release() }
+                            if (previewMediaPlayer === player) {
+                                previewMediaPlayer = null
+                            }
+                        }
+                        start()
+                    }
+                    previewMediaPlayer = mp
+                }.onFailure { err ->
+                    Log.w(TAG, "Test narration MediaPlayer failed", err)
+                    if (config.selectedCustomVoice == null) {
+                        speakDirectPreviewFallback(config.narrationVoice, cleanText)
+                    }
+                }
+            }
+        }
+    }
+
     override fun previewVoiceSample(voice: NarrationVoiceOption) {
         stopPreview()
         val sampleText = if (voice.preferMale) {
@@ -633,44 +683,11 @@ class ModularNarrationTtsAdapter(
         )
     }
 
-    private fun isExplicitMaleVoice(v: Voice): Boolean {
-        val descriptor = "${v.name} ${v.features.orEmpty().joinToString(" ")}".lowercase()
-        if ("female" in descriptor) return false
-        return listOf(
-            "male",
-            "-idd",
-            "-ide",
-            "-idb",
-            "-idm",
-            "_m_",
-            "-m-",
-            "standard-b",
-            "standard-c",
-            "wavenet-b",
-            "wavenet-c",
-            "pria",
-            "laki",
-        ).any { it in descriptor }
-    }
+    private fun isExplicitMaleVoice(v: Voice): Boolean =
+        isExplicitMaleVoiceDescriptor("${v.name} ${v.features.orEmpty().joinToString(" ")}")
 
-    private fun isExplicitFemaleVoice(v: Voice): Boolean {
-        val descriptor = "${v.name} ${v.features.orEmpty().joinToString(" ")}".lowercase()
-        return listOf(
-            "female",
-            "-dfz",
-            "-idc",
-            "-ida",
-            "-idf",
-            "_f_",
-            "-f-",
-            "standard-a",
-            "standard-d",
-            "wavenet-a",
-            "wavenet-d",
-            "wanita",
-            "perempuan",
-        ).any { it in descriptor }
-    }
+    private fun isExplicitFemaleVoice(v: Voice): Boolean =
+        isExplicitFemaleVoiceDescriptor("${v.name} ${v.features.orEmpty().joinToString(" ")}")
 
     private fun configureAndroidVoice(
         tts: TextToSpeech,
@@ -722,8 +739,8 @@ class ModularNarrationTtsAdapter(
                             matchedNativeGender = true
                         } else {
                             val fallbackVoice = candidates.firstOrNull { !it.isNetworkConnectionRequired && !isExplicitFemaleVoice(it) }
-                                ?: candidates.firstOrNull { !it.isNetworkConnectionRequired }
-                                ?: candidates.first()
+                                ?: candidates.lastOrNull { !it.isNetworkConnectionRequired }
+                                ?: candidates.last()
                             tts.voice = fallbackVoice
                             chosenVoiceName = fallbackVoice.name
                             pinnedVoiceNameByKey[voicePinKey] = fallbackVoice.name
@@ -976,6 +993,58 @@ class ModularNarrationTtsAdapter(
     }
 
     companion object {
+        fun isExplicitMaleVoiceDescriptor(rawDescriptor: String): Boolean {
+            val descriptor = rawDescriptor.lowercase()
+            if ("female" in descriptor || "smtf" in descriptor || "woman" in descriptor) return false
+            return listOf(
+                "male",
+                "smtm",
+                "m00",
+                "ardi",
+                "damar",
+                "bima",
+                "-idd",
+                "-ide",
+                "-idb",
+                "-idm",
+                "_m_",
+                "-m-",
+                "standard-b",
+                "standard-c",
+                "wavenet-b",
+                "wavenet-c",
+                "pria",
+                "laki",
+            ).any { it in descriptor }
+        }
+
+        fun isExplicitFemaleVoiceDescriptor(rawDescriptor: String): Boolean {
+            val descriptor = rawDescriptor.lowercase()
+            return listOf(
+                "female",
+                "smtf",
+                "f00",
+                "woman",
+                "sari",
+                "dewi",
+                "putri",
+                "salma",
+                "siti",
+                "-dfz",
+                "-idc",
+                "-ida",
+                "-idf",
+                "_f_",
+                "-f-",
+                "standard-a",
+                "standard-d",
+                "wavenet-a",
+                "wavenet-d",
+                "wanita",
+                "perempuan",
+            ).any { it in descriptor }
+        }
+
         private fun readWavMonoFloats(wavFile: File): Pair<FloatArray, Int>? {
             if (!wavFile.exists() || wavFile.length() <= 44L) return null
             val bytes = wavFile.readBytes()

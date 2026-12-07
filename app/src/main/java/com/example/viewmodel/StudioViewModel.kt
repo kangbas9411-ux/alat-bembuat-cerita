@@ -750,6 +750,26 @@ class StudioViewModel(
         ttsAdapter.previewVoiceSample(voice)
     }
 
+    fun testSelectedVoiceNarration() {
+        val currentDraft = (_promptAssistState.value as? PromptAssistState.Ready)?.draft
+        val rawPrompt = _promptInput.value.trim().ifBlank { "Malin Kundang" }
+        val activeCustom = selectedCustomVoice.value
+        val activeVoice = selectedVoice.value
+        val effectiveConfig = localConfig.value.copy(
+            narrationVoice = activeVoice,
+            selectedCustomVoiceId = activeCustom?.id,
+            customVoices = if (activeCustom != null && localConfig.value.customVoices.none { it.id == activeCustom.id }) {
+                localConfig.value.customVoices + activeCustom
+            } else {
+                localConfig.value.customVoices
+            },
+        )
+        val activeLabel = activeCustom?.label ?: activeVoice.label
+        val sampleText = currentDraft?.scenes?.firstOrNull()?.narrationText?.takeIf { it.isNotBlank() }
+            ?: "$rawPrompt. Inilah contoh pembacaan narasi menggunakan suara $activeLabel."
+        ttsAdapter.testNarrationSpeech(sampleText, effectiveConfig)
+    }
+
     fun assistPromptWithGemini() {
         if (assistJob?.isActive == true || activeGenerationJob?.isActive == true) return
         val currentRaw = _promptInput.value

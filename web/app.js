@@ -55,25 +55,25 @@ const TEMPLATES = [
 ];
 
 const BUILTIN_VOICES = [
-  { id: "NARATOR_WIBAWA", name: "Dalang Wibawa", gender: "Laki-laki", preferMale: true, pitch: 0.9, rate: 0.95 },
-  { id: "PERAWI_LEMBUT", name: "Perawi Lembut", gender: "Perempuan", preferMale: false, pitch: 1.15, rate: 0.98 },
-  { id: "SEJARAWAN_TEGAS", name: "Sejarawan Tegas", gender: "Laki-laki", preferMale: true, pitch: 0.85, rate: 1.02 },
-  { id: "PUTRI_CERITA", name: "Putri Cerita", gender: "Perempuan", preferMale: false, pitch: 1.22, rate: 1.0 },
+  { id: "NARATOR_WIBAWA", name: "Dalang Wibawa", gender: "Laki-laki", preferMale: true, pitch: 0.72, rate: 0.92 },
+  { id: "PERAWI_LEMBUT", name: "Perawi Lembut", gender: "Perempuan", preferMale: false, pitch: 1.24, rate: 0.96 },
+  { id: "SEJARAWAN_TEGAS", name: "Sejarawan Tegas", gender: "Laki-laki", preferMale: true, pitch: 0.66, rate: 1.03 },
+  { id: "PUTRI_CERITA", name: "Putri Cerita", gender: "Perempuan", preferMale: false, pitch: 1.38, rate: 1.02 },
 ];
 
 const BUNDLED_CUSTOM_VOICES = [
-  { id: "bundled_suaraku_utama", label: "Suara Kang Bas (Utama)", dataUrl: "./assets/voices/suaraku_utama.mp3", preferMale: true, pitch: 0.92, rate: 0.98, medianF0Hz: 126, bundled: true },
-  { id: "bundled_suaramu_hangat", label: "Suara Kang Bas (Hangat)", dataUrl: "./assets/voices/suaramu_hangat.mp3", preferMale: true, pitch: 0.95, rate: 0.96, medianF0Hz: 132, bundled: true },
-  { id: "bundled_suarami_mantap", label: "Suara Kang Bas (Mantap)", dataUrl: "./assets/voices/suarami_mantap.mp3", preferMale: true, pitch: 0.88, rate: 0.97, medianF0Hz: 122, bundled: true },
-  { id: "bundled_susrasu_wibawa", label: "Suara Kang Bas (Wibawa)", dataUrl: "./assets/voices/susrasu_wibawa.mp3", preferMale: true, pitch: 0.85, rate: 0.95, medianF0Hz: 118, bundled: true },
-  { id: "bundled_suara_sambutan", label: "Suara Sambutan Kang Bas", dataUrl: "./assets/voices/suara_sambutan.mp3", preferMale: false, pitch: 1.08, rate: 0.98, medianF0Hz: 196, bundled: true },
-  { id: "bundled_perawi_griyo", label: "Perawi Griyo Kang Bas", dataUrl: "./assets/voices/perawi_griyo.mp3", preferMale: false, pitch: 1.12, rate: 0.97, medianF0Hz: 204, bundled: true },
-  { id: "bundled_salma_1", label: "Salma 1 (Ramah)", dataUrl: "./assets/voices/salma_1.mp3", preferMale: false, pitch: 1.18, rate: 1.0, medianF0Hz: 222, bundled: true },
-  { id: "bundled_salma_2", label: "Salma 2 (Ceria)", dataUrl: "./assets/voices/salma_2.mp3", preferMale: false, pitch: 1.22, rate: 1.02, medianF0Hz: 228, bundled: true },
-  { id: "bundled_salma_3", label: "Salma 3 (Lembut)", dataUrl: "./assets/voices/salma_3.mp3", preferMale: false, pitch: 1.15, rate: 0.96, medianF0Hz: 214, bundled: true },
-  { id: "bundled_suaraku_studio_1", label: "Suaraku Studio 1", dataUrl: "./assets/voices/suaraku_studio_1.wav", preferMale: true, pitch: 0.91, rate: 0.98, medianF0Hz: 125, bundled: true },
-  { id: "bundled_suaraku_studio_2", label: "Suaraku Studio 2", dataUrl: "./assets/voices/suaraku_studio_2.wav", preferMale: true, pitch: 0.93, rate: 0.98, medianF0Hz: 128, bundled: true },
-  { id: "bundled_suaraku_studio_3", label: "Suaraku Studio 3", dataUrl: "./assets/voices/suaraku_studio_3.wav", preferMale: true, pitch: 0.9, rate: 0.97, medianF0Hz: 124, bundled: true },
+  { id: "bundled_suaraku_utama", label: "Suara Kang Bas (Utama)", dataUrl: "./assets/voices/suaraku_utama.mp3", preferMale: true, pitch: 0.76, rate: 0.97, medianF0Hz: 126, bundled: true },
+  { id: "bundled_suaramu_hangat", label: "Suara Kang Bas (Hangat)", dataUrl: "./assets/voices/suaramu_hangat.mp3", preferMale: true, pitch: 0.84, rate: 0.94, medianF0Hz: 132, bundled: true },
+  { id: "bundled_suarami_mantap", label: "Suara Kang Bas (Mantap)", dataUrl: "./assets/voices/suarami_mantap.mp3", preferMale: true, pitch: 0.70, rate: 0.99, medianF0Hz: 122, bundled: true },
+  { id: "bundled_susrasu_wibawa", label: "Suara Kang Bas (Wibawa)", dataUrl: "./assets/voices/susrasu_wibawa.mp3", preferMale: true, pitch: 0.64, rate: 0.91, medianF0Hz: 118, bundled: true },
+  { id: "bundled_suara_sambutan", label: "Suara Sambutan Kang Bas", dataUrl: "./assets/voices/suara_sambutan.mp3", preferMale: false, pitch: 1.18, rate: 0.97, medianF0Hz: 196, bundled: true },
+  { id: "bundled_perawi_griyo", label: "Perawi Griyo Kang Bas", dataUrl: "./assets/voices/perawi_griyo.mp3", preferMale: false, pitch: 1.24, rate: 0.95, medianF0Hz: 204, bundled: true },
+  { id: "bundled_salma_1", label: "Salma 1 (Ramah)", dataUrl: "./assets/voices/salma_1.mp3", preferMale: false, pitch: 1.30, rate: 1.0, medianF0Hz: 222, bundled: true },
+  { id: "bundled_salma_2", label: "Salma 2 (Ceria)", dataUrl: "./assets/voices/salma_2.mp3", preferMale: false, pitch: 1.40, rate: 1.05, medianF0Hz: 228, bundled: true },
+  { id: "bundled_salma_3", label: "Salma 3 (Lembut)", dataUrl: "./assets/voices/salma_3.mp3", preferMale: false, pitch: 1.22, rate: 0.93, medianF0Hz: 214, bundled: true },
+  { id: "bundled_suaraku_studio_1", label: "Suaraku Studio 1", dataUrl: "./assets/voices/suaraku_studio_1.wav", preferMale: true, pitch: 0.74, rate: 0.98, medianF0Hz: 125, bundled: true },
+  { id: "bundled_suaraku_studio_2", label: "Suaraku Studio 2", dataUrl: "./assets/voices/suaraku_studio_2.wav", preferMale: true, pitch: 0.80, rate: 0.96, medianF0Hz: 128, bundled: true },
+  { id: "bundled_suaraku_studio_3", label: "Suaraku Studio 3", dataUrl: "./assets/voices/suaraku_studio_3.wav", preferMale: true, pitch: 0.68, rate: 0.93, medianF0Hz: 124, bundled: true },
 ];
 
 const MUSIC_MOODS = [
@@ -1722,15 +1722,26 @@ function getActiveVoiceProfile() {
   };
 }
 
-function pickBrowserSpeechVoice(preferMale) {
+function stableVoiceHash(str) {
+  let h = 0;
+  const s = String(str || "");
+  for (let i = 0; i < s.length; i++) {
+    h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h);
+}
+
+function pickBrowserSpeechVoice(preferMale, profileId = "") {
   if (!("speechSynthesis" in window)) return null;
   const live = window.speechSynthesis.getVoices() || [];
   const voices = live.length ? live : cachedSpeechVoices;
   if (!voices.length) return null;
   const idVoices = voices.filter((v) => /^id|^in|^ms/i.test(v.lang || ""));
-  const pool = idVoices.length ? idVoices : voices;
-  const femaleRe = /female|wanita|perempuan|gadis|salma|siti|-idc|-idf|-ida|-dfz|_f_|-f-|standard-a|standard-d|wavenet-a|wavenet-d|-a$|-d$/i;
-  const maleRe = /male|pria|laki|ardi|damar|wibawa|budi|-idd|-ide|-idb|-idm|_m_|-m-|standard-b|standard-c|wavenet-b|wavenet-c|-b$|-c$/i;
+  const pool = (idVoices.length ? idVoices : voices)
+    .slice()
+    .sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  const femaleRe = /female|wanita|perempuan|gadis|salma|siti|sari|dewi|putri|smtf|f00|-idc|-idf|-ida|-dfz|_f_|_f\b|-f-|standard-a|standard-d|wavenet-a|wavenet-d|-a$|-d$/i;
+  const maleRe = /male|pria|laki|ardi|damar|wibawa|budi|smtm|m00|-idd|-ide|-idb|-idm|_m_|_m\b|-m-|standard-b|standard-c|wavenet-b|wavenet-c|-b$|-c$/i;
 
   const isFemale = (v) => femaleRe.test(`${v.name || ""} ${v.voiceURI || ""}`);
   const isMale = (v) => {
@@ -1740,23 +1751,45 @@ function pickBrowserSpeechVoice(preferMale) {
 
   let matched = preferMale ? pool.filter(isMale) : pool.filter(isFemale);
   if (!matched.length) {
-    matched = preferMale ? pool.filter((v) => !isFemale(v)) : pool.filter((v) => !isMale(v));
+    const nonOpposite = preferMale ? pool.filter((v) => !isFemale(v)) : pool.filter((v) => !isMale(v));
+    if (nonOpposite.length >= 2) {
+      matched = nonOpposite;
+    } else if (pool.length >= 2) {
+      return preferMale ? pool[pool.length - 1] : pool[0];
+    } else {
+      matched = nonOpposite.length ? nonOpposite : pool;
+    }
   }
   const finalPool = matched.length ? matched : pool;
+  if (finalPool.length >= 2 && profileId) {
+    return finalPool[stableVoiceHash(profileId) % finalPool.length] || finalPool[0];
+  }
   return finalPool[0] || null;
 }
 
 let activeVoiceClipAudio = null;
+let activeExternalSpeechAudio = null;
+let activeSpeechTimer = 0;
+let speechSeqToken = 0;
 let lastSpokenSceneIndex = -1;
 let lastSpokenProjectId = null;
 
 function stopAllNarrationPlayback() {
+  speechSeqToken++;
+  if (activeSpeechTimer) {
+    clearTimeout(activeSpeechTimer);
+    activeSpeechTimer = 0;
+  }
   try {
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
   } catch {}
   if (activeVoiceClipAudio) {
     try { activeVoiceClipAudio.pause(); activeVoiceClipAudio.currentTime = 0; } catch {}
     activeVoiceClipAudio = null;
+  }
+  if (activeExternalSpeechAudio) {
+    try { activeExternalSpeechAudio.pause(); activeExternalSpeechAudio.currentTime = 0; } catch {}
+    activeExternalSpeechAudio = null;
   }
   lastSpokenSceneIndex = -1;
 }
@@ -1778,37 +1811,111 @@ function playCustomVoiceSampleClip(profile) {
   }
 }
 
-function speakTextWithProfile(text, profile, onDoneCallback = null) {
+function speakTextWithProfile(text, profile, onDoneCallback = null, opts = {}) {
   const cleanText = (text || "").trim();
   if (!cleanText) return false;
+  const preserveSeq = !!opts.preserveSeq;
+  if (!preserveSeq) {
+    speechSeqToken++;
+    if (activeSpeechTimer) {
+      clearTimeout(activeSpeechTimer);
+      activeSpeechTimer = 0;
+    }
+  }
+  const myToken = speechSeqToken;
+
+  const launchUtterance = () => {
+    if (myToken !== speechSeqToken) return;
+    try {
+      if ("speechSynthesis" in window) {
+        refreshSpeechVoicesCache();
+        try { window.speechSynthesis.resume(); } catch {}
+        const u = new SpeechSynthesisUtterance(cleanText);
+        const picked = pickBrowserSpeechVoice(profile?.preferMale !== false, profile?.id || "");
+        if (picked) {
+          u.voice = picked;
+          u.lang = picked.lang || "id-ID";
+        } else {
+          u.lang = "id-ID";
+        }
+        u.pitch = Math.min(1.65, Math.max(0.55, Number(profile?.pitch) || 1.0));
+        u.rate = Math.min(1.3, Math.max(0.75, Number(profile?.rate) || 0.98));
+        u.volume = 1.0;
+        u.onend = () => {
+          if (myToken !== speechSeqToken) return;
+          if (typeof onDoneCallback === "function") onDoneCallback();
+        };
+        u.onerror = () => {
+          if (myToken !== speechSeqToken) return;
+          if (typeof onDoneCallback === "function") onDoneCallback();
+        };
+        window.speechSynthesis.speak(u);
+      }
+    } catch {}
+  };
+
   try {
     if ("speechSynthesis" in window) {
       refreshSpeechVoicesCache();
       const voices = (window.speechSynthesis.getVoices() || []).concat(cachedSpeechVoices);
-      if (voices.length === 0 && profile?.dataUrl) {
+      if (voices.length === 0 && profile?.dataUrl && !opts.noClipFallback) {
         return playCustomVoiceSampleClip(profile);
       }
-      window.speechSynthesis.cancel();
-      try { window.speechSynthesis.resume(); } catch {}
-      const u = new SpeechSynthesisUtterance(cleanText);
-      const picked = pickBrowserSpeechVoice(profile?.preferMale !== false);
-      if (picked) {
-        u.voice = picked;
-        u.lang = picked.lang || "id-ID";
+      if (!opts.skipCancel) {
+        window.speechSynthesis.cancel();
+        // Chrome Android drops voice/pitch changes when speak() runs in the same tick as cancel()
+        activeSpeechTimer = setTimeout(() => {
+          activeSpeechTimer = 0;
+          launchUtterance();
+        }, 80);
       } else {
-        u.lang = "id-ID";
+        launchUtterance();
       }
-      u.pitch = Math.min(1.6, Math.max(0.65, Number(profile?.pitch) || 1.0));
-      u.rate = Math.min(1.3, Math.max(0.75, Number(profile?.rate) || 0.98));
-      u.volume = 1.0;
-      if (typeof onDoneCallback === "function") {
-        u.onend = onDoneCallback;
-      }
-      window.speechSynthesis.speak(u);
       return true;
     }
   } catch {}
-  return playCustomVoiceSampleClip(profile);
+  return !opts.noClipFallback ? playCustomVoiceSampleClip(profile) : false;
+}
+
+function queueProjectNarrationFromScene(proj, startSceneIdx) {
+  if (!proj || proj.hasBakedVoiceAudio || !proj.scenes?.length) return;
+  const idx = Math.max(0, Math.min(startSceneIdx, proj.scenes.length - 1));
+  lastSpokenProjectId = proj.id;
+  lastSpokenSceneIndex = idx;
+  const vp = proj.voiceProfile || getActiveVoiceProfile();
+  const speakIndex = (i, isFirst) => {
+    if (i >= proj.scenes.length) return;
+    const videoEl = document.getElementById("previewVideoPlayer");
+    if (!videoEl || videoEl.paused || videoEl.ended || state.activeProject?.id !== proj.id) return;
+    lastSpokenSceneIndex = i;
+    const line = (proj.scenes[i]?.narration || "").trim();
+    if (!line) {
+      speakIndex(i + 1, isFirst);
+      return;
+    }
+    const tokenSnapshot = speechSeqToken;
+    speakTextWithProfile(
+      line,
+      vp,
+      () => {
+        if (tokenSnapshot !== speechSeqToken) return;
+        speakIndex(i + 1, false);
+      },
+      { preserveSeq: true, skipCancel: !isFirst, noClipFallback: true }
+    );
+  };
+  speechSeqToken++;
+  if (activeSpeechTimer) {
+    clearTimeout(activeSpeechTimer);
+    activeSpeechTimer = 0;
+  }
+  try { if ("speechSynthesis" in window) window.speechSynthesis.cancel(); } catch {}
+  const snap = speechSeqToken;
+  activeSpeechTimer = setTimeout(() => {
+    activeSpeechTimer = 0;
+    if (snap !== speechSeqToken) return;
+    speakIndex(idx, true);
+  }, 80);
 }
 
 function resolveSceneIndexAtTimeMs(proj, timeMs) {
@@ -1834,13 +1941,8 @@ function syncNarrationDuringVideoPlay(videoEl) {
   }
   const timeMs = Math.max(0, (videoEl.currentTime || 0) * 1000);
   const scIdx = resolveSceneIndexAtTimeMs(proj, timeMs);
-  if (scIdx >= 0 && scIdx !== lastSpokenSceneIndex) {
-    lastSpokenSceneIndex = scIdx;
-    const sc = proj.scenes[scIdx];
-    const vp = proj.voiceProfile || getActiveVoiceProfile();
-    if (sc?.narration) {
-      speakTextWithProfile(sc.narration, vp);
-    }
+  if (lastSpokenSceneIndex < 0 && scIdx >= 0) {
+    queueProjectNarrationFromScene(proj, scIdx);
   }
 }
 
@@ -1868,47 +1970,116 @@ async function analyzeAndUpdateWebVoiceEntry(entry) {
   } catch {}
 }
 
+function findActiveTtsKeys() {
+  const elKey = state.creditKeys.find(
+    (k) => k.active && k.rawKey && (k.platform === "ElevenLabs" || k.platform === "ELEVENLABS")
+  )?.rawKey;
+  const oaiKey = state.creditKeys.find(
+    (k) => k.active && k.rawKey && (k.platform === "OpenAI" || k.platform === "OPENAI_TTS")
+  )?.rawKey;
+  return { elKey, oaiKey };
+}
+
+async function resolveOrCloneElevenVoiceId(elKey, voiceProfile) {
+  let voiceId = voiceProfile.elevenLabsVoiceId;
+  if (elKey && voiceProfile.isCustom && !voiceId && voiceProfile.dataUrl) {
+    const sampleResp = await fetch(voiceProfile.dataUrl);
+    const sampleBlob = await sampleResp.blob();
+    const form = new FormData();
+    form.append("name", `KisahLayar_${voiceProfile.label}`.slice(0, 40));
+    form.append("description", "Pembaca narasi kiriman KisahLayar");
+    form.append("files", sampleBlob, "sample.mp3");
+    const addResp = await fetch("https://api.elevenlabs.io/v1/voices/add", {
+      method: "POST",
+      headers: { "xi-api-key": elKey },
+      body: form,
+    });
+    if (addResp.ok) {
+      const added = await addResp.json();
+      voiceId = added.voice_id || null;
+      if (voiceId) {
+        const found = state.customVoices.find((v) => v.id === voiceProfile.id);
+        if (found) found.elevenLabsVoiceId = voiceId;
+        voiceProfile.elevenLabsVoiceId = voiceId;
+        const stored = loadLocal(CLONED_ELEVEN_KEY_STORE, {});
+        stored[voiceProfile.id] = voiceId;
+        saveLocal(CLONED_ELEVEN_KEY_STORE, stored);
+      }
+    }
+  }
+  return voiceId;
+}
+
+async function playTestNarrationSentence(sampleText, voiceProfile) {
+  stopAllNarrationPlayback();
+  const { elKey, oaiKey } = findActiveTtsKeys();
+  if (elKey || oaiKey) {
+    try {
+      let resp;
+      if (elKey) {
+        const voiceId = await resolveOrCloneElevenVoiceId(elKey, voiceProfile);
+        const targetVoiceId = voiceId || (voiceProfile.preferMale ? "TxGEqnHWrfWFTfGW9XjX" : "EXAVITQu4vr4xnSDxMaL");
+        resp = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${targetVoiceId}`, {
+          method: "POST",
+          headers: {
+            "xi-api-key": elKey,
+            "Content-Type": "application/json",
+            "Accept": "audio/mpeg",
+          },
+          body: JSON.stringify({ text: sampleText, model_id: "eleven_multilingual_v2" }),
+        });
+      } else {
+        resp = await fetch("https://api.openai.com/v1/audio/speech", {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${oaiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model: "tts-1",
+            input: sampleText,
+            voice: voiceProfile.preferMale ? "onyx" : "nova",
+            response_format: "mp3",
+          }),
+        });
+      }
+      if (resp && resp.ok) {
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        audio.volume = 1.0;
+        audio.onended = () => { try { URL.revokeObjectURL(url); } catch {} };
+        activeExternalSpeechAudio = audio;
+        await audio.play();
+        showToast(`Membacakan tes dengan kloning suara "${voiceProfile.label}".`);
+        return;
+      }
+    } catch (e) {
+      console.warn("External test TTS fallback:", e?.message);
+    }
+  }
+  speakTextWithProfile(sampleText, voiceProfile, null, { noClipFallback: true });
+  showToast(
+    voiceProfile.isCustom
+      ? `Tes baca profil "${voiceProfile.label}" (TTS perangkat). Tambah API ElevenLabs di Pengaturan untuk kloning suara persis.`
+      : `Membacakan contoh narasi dengan suara "${voiceProfile.label}".`
+  );
+}
+
 async function synthesizeExternalTtsBuffersForJob(job, voiceProfile) {
-  const elKey = state.creditKeys.find((k) => k.active && k.platform === "ElevenLabs" && k.rawKey)?.rawKey;
-  const oaiKey = state.creditKeys.find((k) => k.active && k.platform === "OpenAI" && k.rawKey)?.rawKey;
+  const { elKey, oaiKey } = findActiveTtsKeys();
   if (!elKey && !oaiKey) return null;
 
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     const decodeCtx = new AudioCtx();
-    let voiceId = voiceProfile.elevenLabsVoiceId;
-
-    if (elKey && voiceProfile.isCustom && !voiceId && voiceProfile.dataUrl) {
-      const sampleResp = await fetch(voiceProfile.dataUrl);
-      const sampleBlob = await sampleResp.blob();
-      const form = new FormData();
-      form.append("name", `KisahLayar_${voiceProfile.label}`.slice(0, 40));
-      form.append("description", "Pembaca narasi kiriman KisahLayar");
-      form.append("files", sampleBlob, "sample.mp3");
-      const addResp = await fetch("https://api.elevenlabs.io/v1/voices/add", {
-        method: "POST",
-        headers: { "xi-api-key": elKey },
-        body: form,
-      });
-      if (addResp.ok) {
-        const added = await addResp.json();
-        voiceId = added.voice_id || null;
-        if (voiceId) {
-          const found = state.customVoices.find((v) => v.id === voiceProfile.id);
-          if (found) found.elevenLabsVoiceId = voiceId;
-          voiceProfile.elevenLabsVoiceId = voiceId;
-          const stored = loadLocal(CLONED_ELEVEN_KEY_STORE, {});
-          stored[voiceProfile.id] = voiceId;
-          saveLocal(CLONED_ELEVEN_KEY_STORE, stored);
-        }
-      }
-    }
+    const voiceId = elKey ? await resolveOrCloneElevenVoiceId(elKey, voiceProfile) : null;
 
     const buffers = [];
     for (const sc of job.scenes) {
       let resp;
       if (elKey) {
-        const targetVoiceId = voiceId || "EXAVITQu4vr4xnSDxMaL";
+        const targetVoiceId = voiceId || (voiceProfile.preferMale ? "TxGEqnHWrfWFTfGW9XjX" : "EXAVITQu4vr4xnSDxMaL");
         resp = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${targetVoiceId}`, {
           method: "POST",
           headers: {
@@ -2237,7 +2408,9 @@ async function renderJobToWebmAndGif(job, loadedImgs, voiceProfile, onProgress, 
   // Schedule rich, audible Nusantara mood soundtrack across scenes
   if (state.musicMood !== "NONE") {
     const musicGain = audioCtx.createGain();
-    const vol = Math.max(0.18, state.musicVolume * (hasBakedVoiceAudio ? 0.35 : 0.65));
+    const vol = hasBakedVoiceAudio
+      ? Math.max(0.14, state.musicVolume * 0.32)
+      : Math.min(0.28, Math.max(0.12, state.musicVolume * 0.45));
     musicGain.gain.value = vol;
     musicGain.connect(masterGain);
 
@@ -2384,10 +2557,10 @@ function drawSceneFrame(ctx, w, h, template, scene, img, t) {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
 
-  const cx = w * Math.min(0.98, Math.max(0.02, state.captionPosX));
-  const cy = h * Math.min(0.98, Math.max(0.02, state.captionPosY));
-  const maxWidth = w * 0.90;
-  const words = text.split(" ");
+  const cx = w * Math.min(0.95, Math.max(0.05, state.captionPosX));
+  const cy = h * Math.min(0.95, Math.max(0.05, state.captionPosY));
+  const maxWidth = w * 0.86;
+  const words = text.split(/\s+/).filter(Boolean);
   const lines = [];
   let line = "";
   for (const word of words) {
@@ -2403,17 +2576,19 @@ function drawSceneFrame(ctx, w, h, template, scene, img, t) {
 
   const lineH = pxSize * 1.28;
   const totalBlockH = lines.length * lineH;
-  const padEdge = 10;
+  const padEdge = Math.max(14, Math.round(w * 0.025));
+  const widestLine = lines.length ? Math.max(...lines.map((l) => ctx.measureText(l).width)) : 60;
+  const halfTextWidth = Math.min(w * 0.46, widestLine / 2 + padEdge);
+  const clampedCenterX = Math.min(w - halfTextWidth, Math.max(halfTextWidth, cx));
   const clampedCenterY = Math.min(h - totalBlockH / 2 - padEdge, Math.max(totalBlockH / 2 + padEdge, cy));
   const startY = clampedCenterY - ((lines.length - 1) * lineH) / 2;
 
   if (state.captionBoxStyle !== "MINIMAL_SHADOW") {
-    const widestLine = lines.length ? Math.max(...lines.map((l) => ctx.measureText(l).width)) : 60;
-    const boxW = Math.min(maxWidth + 28, widestLine + 28);
+    const boxW = Math.min(w - 16, Math.min(maxWidth + 28, widestLine + 28));
     const boxH = totalBlockH + 14;
     ctx.fillStyle = state.captionBoxStyle === "HIGHLIGHT_GOLD" ? "rgba(232,184,78,0.32)" : "rgba(12,12,12,0.68)";
-    const bx = Math.min(w - boxW - 6, Math.max(6, cx - boxW / 2));
-    const by = Math.min(h - boxH - 6, Math.max(6, clampedCenterY - boxH / 2));
+    const bx = Math.min(w - boxW - 8, Math.max(8, clampedCenterX - boxW / 2));
+    const by = Math.min(h - boxH - 8, Math.max(8, clampedCenterY - boxH / 2));
     const br = Math.min(10, boxW / 2, boxH / 2);
     ctx.beginPath();
     ctx.moveTo(bx + br, by);
@@ -2431,7 +2606,7 @@ function drawSceneFrame(ctx, w, h, template, scene, img, t) {
     ctx.lineWidth = Math.max(2.5, pxSize * 0.14);
     ctx.strokeStyle = darkText ? "rgba(255, 248, 236, 0.94)" : "rgba(13, 9, 6, 0.88)";
     lines.forEach((l, idx) => {
-      ctx.strokeText(l, cx, startY + idx * lineH);
+      ctx.strokeText(l, clampedCenterX, startY + idx * lineH);
     });
   }
 
@@ -2439,7 +2614,7 @@ function drawSceneFrame(ctx, w, h, template, scene, img, t) {
   ctx.shadowBlur = 7;
   ctx.fillStyle = state.captionColor;
   lines.forEach((l, idx) => {
-    ctx.fillText(l, cx, startY + idx * lineH);
+    ctx.fillText(l, clampedCenterX, startY + idx * lineH);
   });
   ctx.shadowBlur = 0;
 }
@@ -2711,9 +2886,9 @@ function renderQuickPanel() {
     `;
     document.getElementById("testNarrationSentenceBtn").onclick = () => {
       const p = getActiveVoiceProfile();
-      const sampleText = `${state.promptInput || "Malin Kundang"}. Inilah pembacaan narasi menggunakan suara ${p.label}.`;
-      speakTextWithProfile(sampleText, p);
-      showToast(`Membacakan contoh narasi dengan profil "${p.label}"`);
+      const firstScene = state.scriptDraft?.scenes?.[0]?.narration;
+      const sampleText = firstScene || `${state.promptInput || "Malin Kundang"}. Inilah pembacaan narasi menggunakan suara ${p.label}.`;
+      playTestNarrationSentence(sampleText, p);
     };
     document.getElementById("uploadVoiceInput").onchange = async (e) => {
       const files = Array.from(e.target.files || []);
@@ -3007,8 +3182,8 @@ function renderActiveResultBox() {
   const vp = state.activeProject.voiceProfile || getActiveVoiceProfile();
   if (statusEl) {
     statusEl.textContent = state.activeProject.hasBakedVoiceAudio
-      ? `🔊 Suara kloning aktif: ${vp.label}`
-      : `🔊 Pembaca narasi: ${vp.label}`;
+      ? `🔊 Suara terekam di video: ${vp.label}`
+      : `🔊 Pratinjau narasi: ${vp.label} (untuk suara terekam di file unduhan web, pasang API ElevenLabs/OpenAI di Pengaturan)`;
   }
 
   if (state.batchProjects.length > 1) {
@@ -3734,7 +3909,8 @@ function bindEvents() {
     lines.forEach((line) => {
       let plat = state.selectedPlatformFilter === "AUTO" ? "Kie.ai" : state.selectedPlatformFilter;
       if (state.selectedPlatformFilter === "AUTO") {
-        if (line.startsWith("sk-")) plat = "OpenAI";
+        if (line.startsWith("sk_")) plat = "ElevenLabs";
+        else if (line.startsWith("sk-")) plat = "OpenAI";
         else if (line.toLowerCase().includes("eleven")) plat = "ElevenLabs";
         else if (line.toLowerCase().includes("vido")) plat = "VidoGrid";
       }
@@ -3816,8 +3992,8 @@ function bindEvents() {
     previewVideoEl.addEventListener("play", () => {
       previewVideoEl.muted = false;
       previewVideoEl.volume = 1.0;
-      lastSpokenSceneIndex = -1;
-      syncNarrationDuringVideoPlay(previewVideoEl);
+      const startSc = Math.max(0, resolveSceneIndexAtTimeMs(state.activeProject, Math.max(0, (previewVideoEl.currentTime || 0) * 1000)));
+      queueProjectNarrationFromScene(state.activeProject, startSc);
       syncOverlayText();
     });
     previewVideoEl.addEventListener("timeupdate", () => {
@@ -3827,10 +4003,10 @@ function bindEvents() {
       }
     });
     previewVideoEl.addEventListener("seeked", () => {
-      lastSpokenSceneIndex = -1;
       syncOverlayText();
-      if (!previewVideoEl.paused) {
-        syncNarrationDuringVideoPlay(previewVideoEl);
+      if (!previewVideoEl.paused && !previewVideoEl.ended) {
+        const startSc = Math.max(0, resolveSceneIndexAtTimeMs(state.activeProject, Math.max(0, (previewVideoEl.currentTime || 0) * 1000)));
+        queueProjectNarrationFromScene(state.activeProject, startSc);
       }
     });
     previewVideoEl.addEventListener("pause", () => stopAllNarrationPlayback());
@@ -3842,11 +4018,9 @@ function bindEvents() {
     replayNarrationBtn.onclick = () => {
       const proj = state.activeProject;
       if (!proj?.scenes?.length) return;
-      stopAllNarrationPlayback();
       const vp = proj.voiceProfile || getActiveVoiceProfile();
       const fullScript = proj.scenes.map((s) => s.narration).filter(Boolean).join(" ");
-      speakTextWithProfile(fullScript, vp);
-      showToast(`Membacakan narasi dengan suara ${vp.label}...`);
+      playTestNarrationSentence(fullScript, vp);
     };
   }
 
