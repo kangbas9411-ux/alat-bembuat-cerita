@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>KisahLayar — Studio Video Sejarah</title>
   <meta name="description" content="Studio pembuatan video cerita sejarah dengan narasi suara, pemotong kolase otomatis, subtitle geser jari, musik cerita, dan mode Pro QRIS." />
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -85,12 +85,18 @@
         <div class="card">
           <div class="card-row-between">
             <span class="section-label">✨ Prompt Cerita &amp; Naskah</span>
-            <button class="btn btn-emerald" style="min-height:32px;padding:4px 10px;font-size:10.5px;" id="assistScriptBtn" type="button">
-              ✨ Buat Naskah
-            </button>
           </div>
 
           <textarea id="promptInput" rows="2" placeholder="Tulis tema atau alur sejarah (mis. Malin Kundang, Sumpah Palapa)...">Malin Kundang</textarea>
+
+          <div class="row-gap">
+            <button class="btn btn-emerald flex-1" style="min-height:36px;padding:6px 10px;font-size:11px;" id="assistScriptBtn" type="button">
+              ✨ Buat Naskah
+            </button>
+            <button class="btn btn-primary flex-1" style="min-height:36px;padding:6px 10px;font-size:11px;" id="promptCardSendGeminiBtn" type="button">
+              🖼 Kirim Kolase ke Gemini
+            </button>
+          </div>
 
           <div class="chips-scroll" id="promptPresetsRow"></div>
 
@@ -339,6 +345,6 @@
 
   <div class="toast-bar" id="toastBar"></div>
 
-  <script type="module" src="/app.js"></script>
+  <script type="module" src="./app.js"></script>
 </body>
 </html>

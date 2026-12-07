@@ -29,10 +29,12 @@ if (!fs.existsSync(indexHtmlPath)) {
 }
 fs.copyFileSync(indexHtmlPath, path.join(distDir, "404.html"));
 
-// Security & caching headers respected by both Cloudflare Pages and Workers Assets
+// Security & framing headers respected by both Cloudflare Pages and Workers Assets
+// Allow embedding on kangbas.my.id (and subdomains/Cloudflare previews) via CSP frame-ancestors instead of X-Frame-Options: SAMEORIGIN
 const headersContent = `/*
   X-Content-Type-Options: nosniff
-  X-Frame-Options: SAMEORIGIN
+  Content-Security-Policy: frame-ancestors 'self' https: http://localhost:* http://127.0.0.1:*
+  Permissions-Policy: clipboard-write=*, autoplay=*
   Referrer-Policy: strict-origin-when-cross-origin
   Cross-Origin-Opener-Policy: same-origin-allow-popups
 `;

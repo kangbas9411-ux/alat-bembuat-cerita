@@ -64,18 +64,18 @@ const BUILTIN_VOICES = [
 ];
 
 const BUNDLED_CUSTOM_VOICES = [
-  { id: "bundled_suaraku_utama", label: "Suara Kang Bas (Utama)", dataUrl: "/assets/voices/suaraku_utama.mp3", preferMale: true, pitch: 0.92, rate: 0.98, medianF0Hz: 126, bundled: true },
-  { id: "bundled_suaramu_hangat", label: "Suara Kang Bas (Hangat)", dataUrl: "/assets/voices/suaramu_hangat.mp3", preferMale: true, pitch: 0.95, rate: 0.96, medianF0Hz: 132, bundled: true },
-  { id: "bundled_suarami_mantap", label: "Suara Kang Bas (Mantap)", dataUrl: "/assets/voices/suarami_mantap.mp3", preferMale: true, pitch: 0.88, rate: 0.97, medianF0Hz: 122, bundled: true },
-  { id: "bundled_susrasu_wibawa", label: "Suara Kang Bas (Wibawa)", dataUrl: "/assets/voices/susrasu_wibawa.mp3", preferMale: true, pitch: 0.85, rate: 0.95, medianF0Hz: 118, bundled: true },
-  { id: "bundled_suara_sambutan", label: "Suara Sambutan Kang Bas", dataUrl: "/assets/voices/suara_sambutan.mp3", preferMale: false, pitch: 1.08, rate: 0.98, medianF0Hz: 196, bundled: true },
-  { id: "bundled_perawi_griyo", label: "Perawi Griyo Kang Bas", dataUrl: "/assets/voices/perawi_griyo.mp3", preferMale: false, pitch: 1.12, rate: 0.97, medianF0Hz: 204, bundled: true },
-  { id: "bundled_salma_1", label: "Salma 1 (Ramah)", dataUrl: "/assets/voices/salma_1.mp3", preferMale: false, pitch: 1.18, rate: 1.0, medianF0Hz: 222, bundled: true },
-  { id: "bundled_salma_2", label: "Salma 2 (Ceria)", dataUrl: "/assets/voices/salma_2.mp3", preferMale: false, pitch: 1.22, rate: 1.02, medianF0Hz: 228, bundled: true },
-  { id: "bundled_salma_3", label: "Salma 3 (Lembut)", dataUrl: "/assets/voices/salma_3.mp3", preferMale: false, pitch: 1.15, rate: 0.96, medianF0Hz: 214, bundled: true },
-  { id: "bundled_suaraku_studio_1", label: "Suaraku Studio 1", dataUrl: "/assets/voices/suaraku_studio_1.wav", preferMale: true, pitch: 0.91, rate: 0.98, medianF0Hz: 125, bundled: true },
-  { id: "bundled_suaraku_studio_2", label: "Suaraku Studio 2", dataUrl: "/assets/voices/suaraku_studio_2.wav", preferMale: true, pitch: 0.93, rate: 0.98, medianF0Hz: 128, bundled: true },
-  { id: "bundled_suaraku_studio_3", label: "Suaraku Studio 3", dataUrl: "/assets/voices/suaraku_studio_3.wav", preferMale: true, pitch: 0.9, rate: 0.97, medianF0Hz: 124, bundled: true },
+  { id: "bundled_suaraku_utama", label: "Suara Kang Bas (Utama)", dataUrl: "./assets/voices/suaraku_utama.mp3", preferMale: true, pitch: 0.92, rate: 0.98, medianF0Hz: 126, bundled: true },
+  { id: "bundled_suaramu_hangat", label: "Suara Kang Bas (Hangat)", dataUrl: "./assets/voices/suaramu_hangat.mp3", preferMale: true, pitch: 0.95, rate: 0.96, medianF0Hz: 132, bundled: true },
+  { id: "bundled_suarami_mantap", label: "Suara Kang Bas (Mantap)", dataUrl: "./assets/voices/suarami_mantap.mp3", preferMale: true, pitch: 0.88, rate: 0.97, medianF0Hz: 122, bundled: true },
+  { id: "bundled_susrasu_wibawa", label: "Suara Kang Bas (Wibawa)", dataUrl: "./assets/voices/susrasu_wibawa.mp3", preferMale: true, pitch: 0.85, rate: 0.95, medianF0Hz: 118, bundled: true },
+  { id: "bundled_suara_sambutan", label: "Suara Sambutan Kang Bas", dataUrl: "./assets/voices/suara_sambutan.mp3", preferMale: false, pitch: 1.08, rate: 0.98, medianF0Hz: 196, bundled: true },
+  { id: "bundled_perawi_griyo", label: "Perawi Griyo Kang Bas", dataUrl: "./assets/voices/perawi_griyo.mp3", preferMale: false, pitch: 1.12, rate: 0.97, medianF0Hz: 204, bundled: true },
+  { id: "bundled_salma_1", label: "Salma 1 (Ramah)", dataUrl: "./assets/voices/salma_1.mp3", preferMale: false, pitch: 1.18, rate: 1.0, medianF0Hz: 222, bundled: true },
+  { id: "bundled_salma_2", label: "Salma 2 (Ceria)", dataUrl: "./assets/voices/salma_2.mp3", preferMale: false, pitch: 1.22, rate: 1.02, medianF0Hz: 228, bundled: true },
+  { id: "bundled_salma_3", label: "Salma 3 (Lembut)", dataUrl: "./assets/voices/salma_3.mp3", preferMale: false, pitch: 1.15, rate: 0.96, medianF0Hz: 214, bundled: true },
+  { id: "bundled_suaraku_studio_1", label: "Suaraku Studio 1", dataUrl: "./assets/voices/suaraku_studio_1.wav", preferMale: true, pitch: 0.91, rate: 0.98, medianF0Hz: 125, bundled: true },
+  { id: "bundled_suaraku_studio_2", label: "Suaraku Studio 2", dataUrl: "./assets/voices/suaraku_studio_2.wav", preferMale: true, pitch: 0.93, rate: 0.98, medianF0Hz: 128, bundled: true },
+  { id: "bundled_suaraku_studio_3", label: "Suaraku Studio 3", dataUrl: "./assets/voices/suaraku_studio_3.wav", preferMale: true, pitch: 0.9, rate: 0.97, medianF0Hz: 124, bundled: true },
 ];
 
 const MUSIC_MOODS = [
@@ -1877,12 +1877,7 @@ function renderQuickPanel() {
       }
       renderAll();
     };
-    document.getElementById("sendPromptGeminiBtn").onclick = async () => {
-      const txt = `Buatkan ${state.targetVideoCount} gambar kartun 3D berwarna cerah natural bergaya ${state.selectedTemplateId} (rasio ${state.aspectRatio}, tanpa teks) untuk kisah: ${state.promptInput}`;
-      try { await navigator.clipboard.writeText(txt); } catch {}
-      window.open("https://gemini.google.com/app", "_blank", "noopener,noreferrer");
-      showToast("Prompt dikirim & disalin! Tempel di Gemini, lalu unggah hasilnya ke Galeri.");
-    };
+    document.getElementById("sendPromptGeminiBtn").onclick = sendCurrentPromptToGemini;
     const grid = document.getElementById("importedMediaGrid");
     state.importedMedia.forEach((m) => {
       const div = document.createElement("div");
@@ -2380,6 +2375,77 @@ async function saveAdminConfigToFirestore(overridePartial = {}) {
   }
 }
 
+function computeCollageGrid(count) {
+  if (count <= 1) return [1, 1];
+  if (count === 2) return [2, 1];
+  if (count === 3) return [3, 1];
+  if (count === 4) return [2, 2];
+  if (count <= 6) return [3, 2];
+  if (count <= 9) return [3, 3];
+  if (count <= 12) return [3, 4];
+  if (count <= 16) return [4, 4];
+  if (count <= 20) return [4, 5];
+  return [5, 5];
+}
+
+function buildGeminiPromptText() {
+  const topic = (document.getElementById("promptInput")?.value || state.promptInput || "Malin Kundang").trim();
+  const tpl = TEMPLATES.find((t) => t.id === state.selectedTemplateId) || TEMPLATES[0];
+  const moodObj = MUSIC_MOODS.find((m) => m.id === state.musicMood) || MUSIC_MOODS[0];
+  const count = Math.min(25, Math.max(1, Number(state.targetVideoCount) || 5));
+
+  const draft = state.scriptDraft?.scenes?.length
+    ? state.scriptDraft
+    : buildStoryDraft(topic, count);
+
+  const editedFullNarration = (document.getElementById("narrationInput")?.value || "").trim();
+  const panelCount = draft.scenes.length;
+  const [cols, rows] = computeCollageGrid(panelCount);
+
+  const panelLines = draft.scenes.map(
+    (sc, idx) => `Panel ${idx + 1} (${moodBadgeText(sc.mood)}): ${sc.title} — ${sc.narration}`
+  );
+
+  return [
+    `Buatkan 1 FOTO KOLASE REALISTIS (gaya fotografi film nyata, pencahayaan alami sinematik, tekstur wajah/pakaian/alam nyata ultra-detail, BUKAN kartun atau animasi 3D) berbentuk grid rapi ${cols} kolom x ${rows} baris berisi total ${panelCount} panel gambar berurutan dari kiri ke kanan lalu atas ke bawah yang menceritakan alur cerita "${topic}".`,
+    "",
+    "Spesifikasi Form:",
+    `- Rasio per panel: ${state.aspectRatio}`,
+    `- Nuansa warna & suasana: ${moodObj.label} (${tpl.title})`,
+    "- Aturan wajib kolase: Beri garis pemisah tipis dan lurus antar panel agar rapi dan mudah dipotong otomatis, pertahankan wajah tokoh & pakaian konsisten dari panel pertama hingga terakhir, JANGAN beri teks, nomor panel, subtitle, atau watermark apa pun di dalam gambar.",
+    editedFullNarration ? `- Naskah Alur Cerita: ${editedFullNarration}` : "",
+    "",
+    "Urutan Adegan per Panel Kolase:",
+    ...panelLines,
+  ].filter((line) => line !== undefined && line !== null).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function copyTextSyncFallback(txt) {
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = txt;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function sendCurrentPromptToGemini() {
+  const txt = buildGeminiPromptText();
+  // Synchronously open Gemini & copy prompt inside user gesture so iframe/mobile popup blockers never block it
+  copyTextSyncFallback(txt);
+  try { navigator.clipboard?.writeText?.(txt).catch(() => {}); } catch {}
+  window.open("https://gemini.google.com/app", "_blank", "noopener,noreferrer");
+  showToast("Form kolase foto realistis disalin & Gemini dibuka! Tinggal tempel (Paste) lalu kirim di Gemini.");
+}
+
 // =========================================================================
 // Event Wiring & Bootstrap
 // =========================================================================
@@ -2397,6 +2463,10 @@ function bindEvents() {
     renderPreviewCanvas();
     showToast(`Naskah ${state.scriptDraft.scenes.length} adegan berhasil dibuat!`);
   };
+  const promptGeminiBtn = document.getElementById("promptCardSendGeminiBtn");
+  if (promptGeminiBtn) {
+    promptGeminiBtn.onclick = sendCurrentPromptToGemini;
+  }
 
   document.getElementById("promptInput").oninput = (e) => {
     state.promptInput = e.target.value;

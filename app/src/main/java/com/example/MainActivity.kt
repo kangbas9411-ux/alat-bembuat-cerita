@@ -442,9 +442,9 @@ private fun MainStudioScaffold(
                                 scope.launch {
                                     snackbarHostState.showSnackbar(
                                         if (webOpened) {
-                                            "Prompt Gemini disalin! Tempel di Gemini, lalu impor gambar hasilnya ke KisahLayar."
+                                            "Form kolase foto realistis disalin! Tempel di Gemini lalu unggah kolase hasilnya ke Galeri."
                                         } else {
-                                            "Prompt Gemini disalin! Tempel di aplikasi atau situs Gemini, lalu bagikan gambarnya ke KisahLayar."
+                                            "Form kolase foto realistis disalin! Tempel di aplikasi atau situs Gemini lalu unggah gambarnya."
                                         }
                                     )
                                 }

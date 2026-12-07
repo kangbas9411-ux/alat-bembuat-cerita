@@ -874,17 +874,55 @@ class StudioViewModel(
         val topic = _promptInput.value.trim().ifBlank { "Kisah Sejarah Nusantara" }
         val templateName = _selectedTemplate.value.title
         val ratioText = selectedAspectRatio.value.apiValue
-        val count = targetVideoCount.value.coerceIn(1, 25)
-        return if (draft != null && draft.scenes.isNotEmpty()) {
-            buildString {
-                appendLine("Buatkan ${draft.scenes.size} gambar kartun 3D berwarna cerah natural bergaya $templateName (rasio $ratioText, tanpa teks/tulisan) untuk kisah bersambung \"${draft.title}\":")
-                draft.scenes.forEach { sc ->
-                    appendLine("${sc.index + 1}. ${sc.visualPrompt}")
-                }
-            }.trim()
+        val moodLabel = selectedMusicMood.value.label
+        val count = (draft?.scenes?.size ?: targetVideoCount.value).coerceIn(1, 25)
+        val (cols, rows) = computeCollageGridDimensions(count)
+
+        val sceneLines = if (draft != null && draft.scenes.isNotEmpty()) {
+            draft.scenes.map { sc ->
+                "Panel ${sc.index + 1} (${sc.sceneMood.badgeText}): ${sc.title} — ${sc.narrationText} (Visual: ${sc.visualPrompt})"
+            }
         } else {
-            "Buatkan $count gambar bersambung kartun 3D berwarna cerah natural bergaya $templateName, rasio $ratioText, tanpa teks/tulisan: $topic"
+            val phases = listOf(
+                "Awal Kisah & Latar Tempat",
+                "Pertemuan & Awal Perjalanan",
+                "Ujian & Ketegangan Konflik",
+                "Titik Balik & Kesedihan Mendalam",
+                "Akhir Kisah & Warisan Bermakna",
+            )
+            (0 until count).map { idx ->
+                val phase = phases[idx % phases.size]
+                "Panel ${idx + 1}: Adegan $phase dari \"$topic\" dengan nuansa realistis sinematik"
+            }
         }
+
+        return buildString {
+            appendLine("Buatkan 1 FOTO KOLASE REALISTIS (gaya fotografi film nyata, pencahayaan alami sinematik, tekstur kulit/kostum/alam nyata, BUKAN kartun atau animasi 3D) berbentuk grid rapi $cols kolom x $rows baris berisi total $count panel foto berurutan dari kiri ke kanan lalu atas ke bawah yang menceritakan alur cerita \"$topic\".")
+            appendLine()
+            appendLine("Spesifikasi Form:")
+            appendLine("- Rasio per panel: $ratioText")
+            appendLine("- Nuansa visual & warna: $moodLabel ($templateName)")
+            appendLine("- Aturan kolase: Beri garis pemisah tipis dan lurus di antara tiap panel agar rapi dan mudah dipotong otomatis, pertahankan wajah tokoh & kostum yang konsisten di semua panel, JANGAN tampilkan teks, angka panel, subtitle, bingkai berlebihan, atau watermark apa pun di dalam gambar.")
+            if (draft != null && draft.fullNarration.isNotBlank()) {
+                appendLine("- Ringkasan Alur Cerita: ${draft.fullNarration.trim()}")
+            }
+            appendLine()
+            appendLine("Urutan Adegan per Panel Kolase:")
+            sceneLines.forEach { appendLine(it) }
+        }.trim()
+    }
+
+    private fun computeCollageGridDimensions(count: Int): Pair<Int, Int> = when {
+        count <= 1 -> 1 to 1
+        count == 2 -> 2 to 1
+        count == 3 -> 3 to 1
+        count == 4 -> 2 to 2
+        count <= 6 -> 3 to 2
+        count <= 9 -> 3 to 3
+        count <= 12 -> 3 to 4
+        count <= 16 -> 4 to 4
+        count <= 20 -> 4 to 5
+        else -> 5 to 5
     }
 
     fun dismissBanner() {
