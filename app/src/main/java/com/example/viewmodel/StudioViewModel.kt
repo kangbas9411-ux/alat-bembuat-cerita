@@ -198,9 +198,9 @@ class StudioViewModel(
         val currentCfg = settingsDataStore.configFlow.first()
         val specById = fileStorage.bundledVoiceSpecs.associateBy { it.stableId }
         val normalizedExisting = currentCfg.customVoices.map { entry ->
-            val spec = specById[entry.id] ?: return@map entry
-            val fixedPreferMale = spec.preferMaleDefault
-            val fixedF0 = if (!fixedPreferMale && entry.medianF0Hz < 175f) {
+            if (!entry.id.startsWith("bundled_salma_")) return@map entry
+            val fixedPreferMale = false
+            val fixedF0 = if (entry.medianF0Hz < 175f) {
                 (entry.medianF0Hz * 2f).coerceIn(195f, 265f)
             } else {
                 entry.medianF0Hz

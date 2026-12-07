@@ -1722,16 +1722,7 @@ function getActiveVoiceProfile() {
   };
 }
 
-function hashVoiceKey(str) {
-  let h = 0;
-  const s = String(str || "");
-  for (let i = 0; i < s.length; i++) {
-    h = ((h << 5) - h + s.charCodeAt(i)) | 0;
-  }
-  return Math.abs(h);
-}
-
-function pickBrowserSpeechVoice(preferMale, profileId = "") {
+function pickBrowserSpeechVoice(preferMale) {
   if (!("speechSynthesis" in window)) return null;
   const live = window.speechSynthesis.getVoices() || [];
   const voices = live.length ? live : cachedSpeechVoices;
@@ -1752,8 +1743,7 @@ function pickBrowserSpeechVoice(preferMale, profileId = "") {
     matched = preferMale ? pool.filter((v) => !isFemale(v)) : pool.filter((v) => !isMale(v));
   }
   const finalPool = matched.length ? matched : pool;
-  if (finalPool.length === 1 || !profileId) return finalPool[0];
-  return finalPool[hashVoiceKey(profileId) % finalPool.length];
+  return finalPool[0] || null;
 }
 
 let activeVoiceClipAudio = null;
@@ -1801,7 +1791,7 @@ function speakTextWithProfile(text, profile, onDoneCallback = null) {
       window.speechSynthesis.cancel();
       try { window.speechSynthesis.resume(); } catch {}
       const u = new SpeechSynthesisUtterance(cleanText);
-      const picked = pickBrowserSpeechVoice(profile?.preferMale !== false, profile?.id || profile?.label || "");
+      const picked = pickBrowserSpeechVoice(profile?.preferMale !== false);
       if (picked) {
         u.voice = picked;
         u.lang = picked.lang || "id-ID";
@@ -1861,8 +1851,9 @@ function previewVoiceSpeech(voice) {
 
 function previewCustomVoiceEntry(cv) {
   stopAllNarrationPlayback();
-  const sampleText = `Halo, suara ${cv?.label || "Narator"} siap membacakan narasi cerita Anda secara konsisten.`;
-  speakTextWithProfile(sampleText, cv);
+  if (!playCustomVoiceSampleClip(cv)) {
+    speakTextWithProfile(`Halo, suara ${cv?.label || "Narator"} siap membacakan kisah Anda.`, cv);
+  }
 }
 
 async function analyzeAndUpdateWebVoiceEntry(entry) {

@@ -339,7 +339,11 @@ class ModularNarrationTtsAdapter(
         } else {
             customVoice.medianF0Hz.coerceIn(180f, 265f)
         }
-        val shiftFactor = (targetF0 / baseTtsF0).coerceIn(0.72f, 1.38f)
+        val shiftFactor = if (outcome.matchedNativeGender) {
+            (targetF0 / baseTtsF0).coerceIn(0.88f, 1.16f)
+        } else {
+            (targetF0 / baseTtsF0).coerceIn(0.68f, 1.25f)
+        }
 
         runCatching {
             applyCustomAcousticTransferToWav(
@@ -362,42 +366,23 @@ class ModularNarrationTtsAdapter(
 
     override fun previewCustomVoice(entry: CustomVoiceEntry) {
         stopPreview()
-        val sampleNarration = "Salam sejarah Nusantara. Suara ${entry.label} siap membacakan narasi cerita Anda di KisahLayar."
-        previewJob = previewScope.launch {
-            val previewDir = File(context.cacheDir, "audio").apply { if (!exists()) mkdirs() }
-            val previewWav = File(previewDir, "preview_custom_${entry.id}.wav")
-            val synth = synthesizeCustomVoiceWithCalibratedTts(
-                text = sampleNarration,
-                targetDurationMs = 1800L,
-                customVoice = entry,
-                outputWavFile = previewWav,
-            )
-
-            val fileToPlay = if (synth != null && previewWav.exists() && previewWav.length() > 44L) {
-                previewWav
-            } else {
-                File(entry.audioFilePath)
-            }
-
-            if (!fileToPlay.exists() || fileToPlay.length() <= 44L) return@launch
-            withContext(Dispatchers.Main) {
-                runCatching {
-                    val mp = MediaPlayer().apply {
-                        setDataSource(fileToPlay.absolutePath)
-                        prepare()
-                        setOnCompletionListener { player ->
-                            runCatching { player.release() }
-                            if (previewMediaPlayer === player) {
-                                previewMediaPlayer = null
-                            }
-                        }
-                        start()
+        val file = File(entry.audioFilePath)
+        if (!file.exists() || file.length() <= 44L) return
+        runCatching {
+            val mp = MediaPlayer().apply {
+                setDataSource(file.absolutePath)
+                prepare()
+                setOnCompletionListener { player ->
+                    runCatching { player.release() }
+                    if (previewMediaPlayer === player) {
+                        previewMediaPlayer = null
                     }
-                    previewMediaPlayer = mp
-                }.onFailure { err ->
-                    Log.w(TAG, "Custom voice preview failed", err)
                 }
+                start()
             }
+            previewMediaPlayer = mp
+        }.onFailure { err ->
+            Log.w(TAG, "Custom voice preview failed", err)
         }
     }
 
@@ -746,14 +731,10 @@ class ModularNarrationTtsAdapter(
                         }
                     } else {
                         val femaleCandidates = candidates.filter { isExplicitFemaleVoice(it) }
-                        val pool = femaleCandidates.filter { !it.isNetworkConnectionRequired }.ifEmpty { femaleCandidates }
-                        val bestFemale = if (pool.isNotEmpty()) {
-                            val idx = kotlin.math.abs(voicePinKey.hashCode()) % pool.size
-                            pool[idx]
-                        } else {
-                            candidates.firstOrNull { !it.isNetworkConnectionRequired && !isExplicitMaleVoice(it) }
-                                ?: candidates.first()
-                        }
+                        val bestFemale = femaleCandidates.firstOrNull { !it.isNetworkConnectionRequired }
+                            ?: femaleCandidates.firstOrNull()
+                            ?: candidates.firstOrNull { !it.isNetworkConnectionRequired && !isExplicitMaleVoice(it) }
+                            ?: candidates.first()
                         tts.voice = bestFemale
                         chosenVoiceName = bestFemale.name
                         pinnedVoiceNameByKey[voicePinKey] = bestFemale.name
