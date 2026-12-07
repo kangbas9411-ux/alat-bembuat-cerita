@@ -4,11 +4,26 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>KisahLayar — Studio Video Sejarah</title>
-  <meta name="description" content="Studio pembuatan video cerita sejarah dengan narasi suara, pemotong kolase otomatis, subtitle geser jari, musik cerita, dan mode Pro QRIS." />
+  <meta name="description" content="Studio pembuatan video cerita sejarah dengan narasi suara, pemotong kolase otomatis, subtitle geser jari, dan musik cerita." />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <div class="app-shell">
+  <!-- Wajib Login Sebelum Membuka Aplikasi -->
+  <div class="auth-gate" id="authGateScreen">
+    <div class="auth-gate-card">
+      <div class="auth-gate-logo">🎬</div>
+      <div class="auth-gate-title" id="gateAppTitle">KisahLayar — Studio Video Sejarah</div>
+      <div class="muted" id="gateAppSubtitle">
+        Masuk dengan akun Google Anda terlebih dahulu untuk membuka studio pembuatan video sejarah. Semua fitur unduhan sementara gratis.
+      </div>
+      <button class="btn btn-primary" style="width:100%;" id="gateGoogleSignInBtn" type="button">
+        Masuk dengan Google
+      </button>
+      <div id="gateAuthNoticeText" class="banner error hidden" style="width:100%;text-align:left;"></div>
+    </div>
+  </div>
+
+  <div class="app-shell hidden" id="appShell">
     <!-- Slim Sticky Top Bar -->
     <header class="top-bar">
       <div class="top-bar-inner">
@@ -54,6 +69,12 @@
                 <div class="small-meta" id="renderPercentText">0%</div>
               </div>
             </div>
+          </div>
+
+          <div class="preview-pager hidden" id="previewPanelPager">
+            <button class="btn btn-soft preview-pager-btn" id="previewPrevPanelBtn" type="button">◀</button>
+            <span class="small-meta" id="previewPanelIndicator">Panel 1 / 1</span>
+            <button class="btn btn-soft preview-pager-btn" id="previewNextPanelBtn" type="button">▶</button>
           </div>
 
           <div class="muted" style="font-size:10px;">
@@ -125,11 +146,11 @@
         <div class="card">
           <div class="card-row-between">
             <span class="section-label" id="studioCreditSummary">💳 KREDIT: 0 Kredit</span>
-            <span class="status-pill locked" id="studioProBadge">PRO</span>
+            <span class="status-pill pro" id="studioProBadge">GRATIS</span>
           </div>
           <div class="row-gap">
             <button class="btn btn-soft flex-1" id="studioCheckCreditsBtn" type="button">🔄 Cek Saldo</button>
-            <button class="btn btn-emerald flex-1" id="studioGoSettingsBtn" type="button">🔑 Kelola Kunci &amp; Pro</button>
+            <button class="btn btn-emerald flex-1" id="studioGoSettingsBtn" type="button">🔑 Kelola Kunci</button>
           </div>
         </div>
       </section>
@@ -150,14 +171,14 @@
 
       <!-- TAB 3: PENGATURAN -->
       <section id="tabSettings" class="tab-panel">
-        <!-- Akun Google & Status Pro -->
+        <!-- Akun Google & Status -->
         <div class="card">
           <div class="card-row-between">
             <div>
               <div style="font-weight:700;font-size:14px;" id="accountDisplayName">Belum Masuk Google</div>
-              <div class="muted" id="accountEmailText">Masuk dengan akun Google untuk sinkronisasi Pro &amp; Admin.</div>
+              <div class="muted" id="accountEmailText">Masuk dengan akun Google untuk sinkronisasi akun &amp; Admin.</div>
             </div>
-            <span class="status-pill locked" id="accountProStatusBadge">PRO TERKUNCI</span>
+            <span class="status-pill pro" id="accountProStatusBadge">GRATIS</span>
           </div>
 
           <div class="row-gap">
@@ -170,42 +191,18 @@
         <!-- ADMIN ONLY PANEL (hanya tampil untuk kangbas9411@gmail.com & tomyabdy@gmail.com) -->
         <div class="card hidden" id="adminSettingsCard" style="background: rgba(19, 77, 50, 0.42);">
           <div class="section-label">🛡 Pengaturan Khusus Admin</div>
-          <div class="muted" id="adminIdentityLabel">Akses penuh admin untuk mengedit/menghapus konten, QRIS, &amp; ON/OFF anggota.</div>
+          <div class="muted" id="adminIdentityLabel">Akses penuh admin untuk mengedit/menghapus konten &amp; ON/OFF anggota.</div>
 
+          <!-- Kelola Anggota ON / OFF -->
           <div class="list-item">
-            <div class="toggle-row">
-              <div>
-                <div style="font-weight:700;">Mode Pro (Popup QRIS saat Unduh)</div>
-                <div class="muted">Kunci unduhan untuk user non-Pro selain 2 email admin.</div>
-              </div>
-              <input type="checkbox" class="switch" id="adminProGateSwitch" checked />
-            </div>
-
-            <div class="row-gap">
-              <label class="btn btn-emerald flex-1" style="cursor:pointer;">
-                📤 Unggah / Ganti QRIS
-                <input type="file" id="adminQrisUploadInput" accept="image/*" class="hidden" />
-              </label>
-              <button class="btn btn-danger" id="adminClearQrisBtn" type="button">Hapus QRIS</button>
-            </div>
-
-            <div id="adminQrisThumbWrap" class="qris-frame hidden">
-              <img id="adminQrisThumb" alt="Pratinjau QRIS" />
-            </div>
-
-            <button class="btn btn-soft" id="adminPreviewQrisBtn" type="button">👁 Pratinjau Popup QRIS &amp; Bukti Pembayaran</button>
-          </div>
-
-          <!-- Kelola Anggota ON / OFF & Pro -->
-          <div class="list-item">
-            <div style="font-weight:700;color:var(--primary);">👥 Kelola Anggota (ON / OFF &amp; Pro)</div>
+            <div style="font-weight:700;color:var(--primary);">👥 Kelola Anggota (ON / OFF)</div>
             <input type="email" id="adminMemberEmailInput" placeholder="Email Google anggota (contoh@gmail.com)" />
             <div class="grid-2">
               <input type="text" id="adminMemberNameInput" placeholder="Nama anggota" />
               <input type="text" id="adminMemberNoteInput" placeholder="Catatan" />
             </div>
             <div class="row-between toggle-row">
-              <label class="muted">Aktifkan Pro <input type="checkbox" class="switch" id="adminMemberProInput" checked /></label>
+              <span class="muted">Status Akses Anggota</span>
               <label class="muted">Akun ON <input type="checkbox" class="switch" id="adminMemberEnabledInput" checked /></label>
             </div>
             <button class="btn btn-primary" id="adminAddMemberBtn" type="button">+ Simpan / Tambah Anggota</button>
@@ -221,14 +218,6 @@
             <input type="text" id="adminAppSubtitleInput" />
             <label class="field-label">Pengumuman Banner Studio</label>
             <input type="text" id="adminAnnouncementInput" placeholder="Kosongkan untuk sembunyikan" />
-            <label class="field-label">Judul Popup Pro</label>
-            <input type="text" id="adminProBannerTitleInput" />
-            <label class="field-label">Teks Harga / Info Pro</label>
-            <input type="text" id="adminProPriceInput" />
-            <label class="field-label">Manfaat Pro</label>
-            <input type="text" id="adminProBenefitsInput" />
-            <label class="field-label">Judul Kartu QRIS</label>
-            <input type="text" id="adminQrisTitleInput" />
 
             <label class="field-label">Preset Prompt Sejarah (Hapus / Tambah)</label>
             <div class="row-gap">
@@ -296,65 +285,6 @@
         </button>
       </div>
     </nav>
-  </div>
-
-  <!-- QRIS Payment Popup Modal (No Phone Number Shown Anywhere) -->
-  <div class="modal-backdrop" id="qrisModal">
-    <div class="modal-card">
-      <div class="card-row-between">
-        <div>
-          <div style="font-size:15px;font-weight:800;color:var(--primary);" id="qrisModalTitle">Akses Pro KisahLayar</div>
-          <div class="small-meta hidden" id="qrisAdminPreviewTag">Pratinjau Popup QRIS (Admin)</div>
-        </div>
-        <button class="btn btn-soft" style="min-height:32px;padding:4px 10px;" id="qrisCloseBtn" type="button">✕</button>
-      </div>
-
-      <div class="banner info hidden" id="qrisTargetLabelBox"></div>
-
-      <div style="font-weight:700;" id="qrisPriceText">Aktivasi Pro untuk Mengunduh Video &amp; GIF</div>
-      <div class="muted" id="qrisBenefitsText">Unduh MP4/Video &amp; GIF tanpa batas, semua rasio layar, suara kustom, &amp; musik narasi.</div>
-
-      <div class="list-item" style="align-items:center;text-align:center;">
-        <div style="font-weight:700;color:var(--primary);" id="qrisCardHeading">Scan QRIS untuk Aktivasi Pro</div>
-        <div class="qris-frame hidden" id="qrisImageContainer">
-          <img id="qrisModalImage" alt="QRIS Pembayaran Pro" />
-        </div>
-        <div class="muted" id="qrisEmptyNotice">
-          <div>Gambar QRIS belum diunggah oleh admin. Masuk sebagai Admin di Pengaturan untuk mengunggah QRIS, atau kirim bukti pembayaran lewat kolom di bawah.</div>
-          <div id="qrisEmptyAdminUploadWrap" class="hidden" style="margin-top:8px;">
-            <label class="btn btn-emerald" style="cursor:pointer;width:100%;">
-              📤 Unggah / Pasang Gambar QRIS Sekarang
-              <input type="file" id="qrisInlineAdminUploadInput" accept="image/*" class="hidden" />
-            </label>
-          </div>
-        </div>
-      </div>
-
-      <div class="list-item">
-        <div style="font-weight:700;color:var(--primary);">🧾 Kolom Bukti Pembayaran</div>
-        <div class="muted">Isi keterangan transfer atau lampirkan screenshot bukti pembayaran, lalu kirim langsung ke WhatsApp Admin.</div>
-        <textarea id="qrisProofNoteInput" rows="2" placeholder="Contoh: Budi - Rp50.000 - Jam 10:15"></textarea>
-
-        <div class="row-gap hidden" id="qrisProofImagePreviewRow">
-          <img id="qrisProofImageThumb" style="width:48px;height:48px;object-fit:cover;border-radius:8px;" alt="Bukti bayar" />
-          <span class="small-meta flex-1">Screenshot bukti terlampir</span>
-          <button class="btn btn-danger" style="min-height:30px;padding:4px 8px;" id="qrisRemoveProofImgBtn" type="button">Hapus</button>
-        </div>
-
-        <label class="btn btn-soft" style="cursor:pointer;">
-          📎 Lampirkan Screenshot Bukti
-          <input type="file" id="qrisProofFileInput" accept="image/*" class="hidden" />
-        </label>
-
-        <button class="btn btn-primary" id="qrisSendProofBtn" type="button">
-          📤 Kirim Bukti Pembayaran via WhatsApp
-        </button>
-      </div>
-
-      <button class="btn btn-emerald" id="qrisRetryDownloadBtn" type="button">
-        ✅ Sudah Diaktifkan Admin? Unduh Sekarang
-      </button>
-    </div>
   </div>
 
   <div class="toast-bar" id="toastBar"></div>

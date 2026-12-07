@@ -1200,7 +1200,7 @@ data class MemberAccessRecord(
 data class AppStudioConfig(
     @DocumentId
     val id: String = "studio",
-    val proGateEnabled: Boolean = true,
+    val proGateEnabled: Boolean = false,
     val appTitle: String = "Studio Video Sejarah",
     val appSubtitle: String = "",
     val announcementText: String = "",
@@ -1255,20 +1255,4 @@ data class AppStudioConfig(
         "updatedByEmail" to AdminConfig.normalizeEmail(adminEmail).take(160),
         "updatedAt" to FieldValue.serverTimestamp(),
     )
-}
-
-sealed interface ProDownloadTarget {
-    val label: String
-
-    data class SingleMp4(val project: VideoProject) : ProDownloadTarget {
-        override val label: String get() = "Video MP4: ${project.title}"
-    }
-
-    data class SingleGif(val project: VideoProject) : ProDownloadTarget {
-        override val label: String get() = "Animasi GIF: ${project.title}"
-    }
-
-    data class BatchMp4(val projects: List<VideoProject>) : ProDownloadTarget {
-        override val label: String get() = "Paket ${projects.size} Video MP4"
-    }
 }

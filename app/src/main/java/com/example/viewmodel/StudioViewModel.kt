@@ -1,6 +1,5 @@
 package com.example.viewmodel
 
-import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -16,7 +15,6 @@ import com.example.api.video.VideoVisualGeneratorAdapter
 import com.example.data.SettingsDataStore
 import com.example.data.VideoFileStorage
 import com.example.data.VideoProjectRepository
-import com.example.data.WhatsAppProofRouter
 import com.example.model.AdminConfig
 import com.example.model.ApiKeyCreditEntry
 import com.example.model.AppStudioConfig
@@ -37,7 +35,6 @@ import com.example.model.MemberAccessRecord
 import com.example.model.NarrationMusicMood
 import com.example.model.NarrationVoiceOption
 import com.example.model.ParsedPromptSegment
-import com.example.model.ProDownloadTarget
 import com.example.model.PromptAssistState
 import com.example.model.RenderProgress
 import com.example.model.SceneEnvironment
@@ -133,7 +130,7 @@ class StudioViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
-        initialValue = isSuperAdmin,
+        initialValue = true,
     )
 
     val adminMembersList: StateFlow<List<MemberAccessRecord>> =
@@ -147,9 +144,6 @@ class StudioViewModel(
         } else {
             MutableStateFlow<List<MemberAccessRecord>>(emptyList()).asStateFlow()
         }
-
-    private val _pendingQrisDownload = MutableStateFlow<ProDownloadTarget?>(null)
-    val pendingQrisDownload: StateFlow<ProDownloadTarget?> = _pendingQrisDownload.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -722,6 +716,36 @@ class StudioViewModel(
                     return@launch
                 }
 
+                val imagePanelsCount = currentMedia.count { !it.isVideo }
+                val effectiveSceneCount = if (imagePanelsCount >= 2) imagePanelsCount else requestedCount
+
+                if (isMultiSentenceOrLongNarration(currentRaw) && effectiveSceneCount >= 2) {
+                    val splitParts = splitNarrationIntoPanelSegments(currentRaw, effectiveSceneCount)
+                    val draft = buildDraftFromTextChunks(
+                        rawPrompt = currentRaw,
+                        chunks = splitParts,
+                        template = template,
+                        sourceLabel = "narration-panel-split",
+                    )
+                    _promptAssistState.value = PromptAssistState.Ready(draft)
+                    if (_importedMedia.value.isNotEmpty() && draft.scenes.isNotEmpty()) {
+                        val matchOutcome = runCatching {
+                            smartCollageProcessor.matchMediaToStoryScenes(
+                                scenes = draft.scenes,
+                                media = _importedMedia.value,
+                                economyMode = economy,
+                            )
+                        }.getOrNull()
+                        if (matchOutcome != null) {
+                            _importedMedia.value = matchOutcome.updatedMediaLibrary
+                            _statusBanner.value = matchOutcome.summaryNote
+                        }
+                    } else {
+                        _statusBanner.value = "Narasi dibagi otomatis menjadi ${draft.scenes.size} bagian sesuai panel!"
+                    }
+                    return@launch
+                }
+
                 if (currentMedia.isNotEmpty()) {
                     withContext(Dispatchers.IO) {
                         currentMedia.take(12).forEachIndexed { idx, media ->
@@ -735,7 +759,7 @@ class StudioViewModel(
                     rawPrompt = currentRaw,
                     template = template,
                     economyMode = economy,
-                    sceneCount = requestedCount,
+                    sceneCount = effectiveSceneCount,
                     mediaThumbnails = thumbs,
                 )
                 if (draft.enhancedPrompt.isNotBlank()) {
@@ -832,6 +856,15 @@ class StudioViewModel(
                 }
 
                 var merged = _importedMedia.value + expandedItems
+                val imagePanelTotal = merged.count { !it.isVideo }
+                if (collageCount > 0 && _detectedMultiPrompts.value.size < 2 && imagePanelTotal >= 2) {
+                    _targetVideoCount.value = imagePanelTotal
+                    val existingDraft = (_promptAssistState.value as? PromptAssistState.Ready)?.draft
+                    if (existingDraft != null && existingDraft.scenes.size != imagePanelTotal) {
+                        _promptAssistState.value = PromptAssistState.Idle
+                    }
+                }
+
                 val readyDraft = (_promptAssistState.value as? PromptAssistState.Ready)?.draft
                 var matchedSummary: String? = null
                 if (readyDraft != null && readyDraft.scenes.isNotEmpty() && merged.size >= 2) {
@@ -854,7 +887,7 @@ class StudioViewModel(
                     collageCount > 0 && matchedSummary != null ->
                         "$collageCount foto kolase dipotong menjadi ${expandedItems.size} panel & langsung dicocokkan ke alur cerita!"
                     collageCount > 0 ->
-                        "$collageCount foto kolase otomatis dipotong menjadi ${expandedItems.size} panel adegan (total ${merged.size})."
+                        "$collageCount foto kolase otomatis dipotong menjadi ${expandedItems.size} panel (jumlah adegan disinkronkan: $imagePanelTotal)."
                     matchedSummary != null ->
                         "${expandedItems.size} media siap & diselaraskan dengan alur cerita (total ${merged.size})."
                     fromWhatsAppShare ->
@@ -1053,10 +1086,6 @@ class StudioViewModel(
             _statusBanner.value = "Akses akun Anda sedang dinonaktifkan oleh admin."
             return
         }
-        if (!hasProAccess.value) {
-            _pendingQrisDownload.value = ProDownloadTarget.SingleGif(project)
-            return
-        }
         executeDownloadGif(project)
     }
 
@@ -1113,10 +1142,11 @@ class StudioViewModel(
         } else {
             emptyList()
         }
-        val effectiveCount = if (selectedMultiParts.isNotEmpty()) {
-            selectedMultiParts.size.coerceAtLeast(1)
-        } else {
-            requestedCount
+        val imagePanelCount = _importedMedia.value.count { !it.isVideo }
+        val effectiveCount = when {
+            selectedMultiParts.isNotEmpty() -> selectedMultiParts.size.coerceAtLeast(1)
+            imagePanelCount >= 2 -> imagePanelCount
+            else -> requestedCount
         }
         val jobId = "job_${System.currentTimeMillis()}"
 
@@ -1127,7 +1157,7 @@ class StudioViewModel(
             val epWavFiles = mutableListOf<File>()
             val combinedWavFile = File(fileStorage.getAudioCacheDir(), "${jobId}_full.wav")
             try {
-                // Stage 1: Multi-Prompt Terpotong Otomatis / Gemini Script & N Prompt Bersambung
+                // Stage 1: Multi-Prompt / Smart Narration Split Per Collage Panel / Gemini Script
                 val script: GeneratedScriptResult = if (selectedMultiParts.isNotEmpty()) {
                     if (readyDraft != null && readyDraft.scenes.size == selectedMultiParts.size) {
                         _renderProgress.value = RenderProgress.Running(
@@ -1150,22 +1180,35 @@ class StudioViewModel(
                     }
                 } else if (
                     readyDraft != null &&
-                    readyDraft.scenes.size == requestedCount &&
+                    readyDraft.scenes.size == effectiveCount &&
                     (readyDraft.enhancedPrompt.trim() == rawPrompt || rawPrompt.contains(readyDraft.title, ignoreCase = true))
                 ) {
                     _renderProgress.value = RenderProgress.Running(
-                        stageTitle = "1/4 Memakai $requestedCount Prompt Gemini Siap Pakai",
+                        stageTitle = "1/4 Memakai $effectiveCount Prompt Siap Pakai",
                         stageDetail = "Menyiapkan ${readyDraft.scenes.size} episode animasi bersambung (${readyDraft.title})...",
                         progress = 0.12f,
                     )
                     readyDraft
+                } else if (isMultiSentenceOrLongNarration(rawPrompt) && effectiveCount >= 2) {
+                    _renderProgress.value = RenderProgress.Running(
+                        stageTitle = "1/4 Menyelaraskan Narasi ke $effectiveCount Panel",
+                        stageDetail = "Memotong kalimat narasi secara otomatis mengikuti tiap panel kolase...",
+                        progress = 0.12f,
+                    )
+                    val chunks = splitNarrationIntoPanelSegments(rawPrompt, effectiveCount)
+                    buildDraftFromTextChunks(
+                        rawPrompt = rawPrompt,
+                        chunks = chunks,
+                        template = template,
+                        sourceLabel = "narration-panel-split",
+                    )
                 } else {
                     _renderProgress.value = RenderProgress.Running(
-                        stageTitle = "1/4 Membuat $requestedCount Prompt & Naskah Bersambung",
+                        stageTitle = "1/4 Membuat $effectiveCount Prompt & Naskah Bersambung",
                         stageDetail = if (config.economyMode) {
-                            "Gemini Flash-Lite menyusun $requestedCount adegan cerita bersambung..."
+                            "Gemini Flash-Lite menyusun $effectiveCount adegan cerita bersambung..."
                         } else {
-                            "Menghubungi Gemini AI untuk merangkai $requestedCount episode bersambung..."
+                            "Menghubungi Gemini AI untuk merangkai $effectiveCount episode bersambung..."
                         },
                         progress = 0.10f,
                     )
@@ -1173,7 +1216,7 @@ class StudioViewModel(
                         prompt = rawPrompt,
                         template = template,
                         economyMode = config.economyMode,
-                        sceneCount = requestedCount,
+                        sceneCount = effectiveCount,
                     )
                 }
 
@@ -1260,6 +1303,10 @@ class StudioViewModel(
                     settingsDataStore.updateConfig(localConfig.value.copy(creditKeys = updatedKeys))
                 }
                 visualResult.notice?.let { fallbackNotices.add(it) }
+                val durationSyncedAssets = visualResult.assets.mapIndexed { idx, asset ->
+                    val actualSceneDur = epDurations.getOrElse(idx) { asset.scene.durationMs }
+                    asset.copy(scene = asset.scene.copy(durationMs = actualSceneDur))
+                }
 
                 val fontOpt = config.captionFont
                 val posOpt = config.captionPosition
@@ -1278,11 +1325,11 @@ class StudioViewModel(
                 var combinedProject: VideoProject? = null
 
                 try {
-                    // Render 5 video episode terpisah bersambung
+                    // Render video episode terpisah bersambung
                     if (includeSeparate) {
                         for (idx in 0 until totalParts) {
                             val scene = scenes[idx]
-                            val asset = visualResult.assets.getOrElse(idx) { visualResult.assets.first() }
+                            val asset = durationSyncedAssets.getOrElse(idx) { durationSyncedAssets.first() }
                             val epDur = epDurations[idx]
                             val epCues = epCuesList[idx]
                             val epFileName = "kisah_${System.currentTimeMillis()}_p${idx + 1}.mp4"
@@ -1343,14 +1390,15 @@ class StudioViewModel(
                             }
                             completedEncodeJobs++
 
+                            val savedSubtitles = compactSubtitlesForFirestore(epCues, epDur)
                             val epProject = VideoProject(
                                 userId = currentUserId,
                                 title = epTitle,
-                                prompt = scene.visualPrompt.take(500).ifBlank { rawPrompt },
+                                prompt = (scene.visualPrompt.ifBlank { rawPrompt }).take(500),
                                 eraLabel = scene.eraTag.ifBlank { script.eraLabel },
                                 templateId = template.id,
-                                narrationScript = scene.narrationText,
-                                subtitles = epCues,
+                                narrationScript = scene.narrationText.take(4000),
+                                subtitles = savedSubtitles,
                                 captionFont = fontOpt.id,
                                 captionPosition = posOpt.id,
                                 captionSizeSp = sizeSp.toLong(),
@@ -1390,17 +1438,7 @@ class StudioViewModel(
                             }
                             cursorMs += epDur
                         }
-                        val trimmedCues = if (combinedCues.size > 30) {
-                            val sampled = (0 until 30).map { i ->
-                                val srcIdx = ((i.toDouble() * combinedCues.size) / 30.0)
-                                    .toInt()
-                                    .coerceIn(0, combinedCues.lastIndex)
-                                combinedCues[srcIdx]
-                            }
-                            recalibrateSubtitles(sampled, combinedDurationMs)
-                        } else {
-                            combinedCues
-                        }
+                        val firestoreSubtitles = compactSubtitlesForFirestore(combinedCues, combinedDurationMs)
 
                         val combinedFileName = "kisah_${System.currentTimeMillis()}_full.mp4"
                         val combinedMp4 = File(fileStorage.getVideosDir(), combinedFileName)
@@ -1419,8 +1457,8 @@ class StudioViewModel(
                             title = combinedTitle,
                             eraLabel = script.eraLabel,
                             template = template,
-                            assets = visualResult.assets,
-                            subtitles = trimmedCues,
+                            assets = durationSyncedAssets,
+                            subtitles = combinedCues,
                             wavAudioFile = combinedWavFile,
                             totalDurationMs = combinedDurationMs,
                             captionFont = fontOpt,
@@ -1452,7 +1490,7 @@ class StudioViewModel(
                             withContext(Dispatchers.Default) {
                                 runCatching {
                                     AnimatedGifExporter.exportAnimatedMoodGif(
-                                        assets = visualResult.assets,
+                                        assets = durationSyncedAssets,
                                         aspectRatio = activeConfig.videoAspectRatio,
                                         outputGifFile = fileStorage.gifFileForMp4(combinedFileName),
                                         framesPerScene = 5,
@@ -1465,11 +1503,11 @@ class StudioViewModel(
                         val fullProject = VideoProject(
                             userId = currentUserId,
                             title = combinedTitle,
-                            prompt = rawPrompt,
+                            prompt = rawPrompt.take(500),
                             eraLabel = script.eraLabel,
                             templateId = template.id,
                             narrationScript = scenes.joinToString("\n\n") { it.narrationText }.take(4000),
-                            subtitles = trimmedCues,
+                            subtitles = firestoreSubtitles,
                             captionFont = fontOpt.id,
                             captionPosition = posOpt.id,
                             captionSizeSp = sizeSp.toLong(),
@@ -1727,10 +1765,6 @@ class StudioViewModel(
             _statusBanner.value = "Akses akun Anda sedang dinonaktifkan oleh admin."
             return
         }
-        if (!hasProAccess.value) {
-            _pendingQrisDownload.value = ProDownloadTarget.SingleMp4(project)
-            return
-        }
         executeDownloadMp4(project)
     }
 
@@ -1751,10 +1785,6 @@ class StudioViewModel(
             _statusBanner.value = "Akses akun Anda sedang dinonaktifkan oleh admin."
             return
         }
-        if (!hasProAccess.value) {
-            _pendingQrisDownload.value = ProDownloadTarget.BatchMp4(list)
-            return
-        }
         executeDownloadBatchMp4(list)
     }
 
@@ -1773,84 +1803,13 @@ class StudioViewModel(
         }
     }
 
-    fun dismissQrisPopup() {
-        _pendingQrisDownload.value = null
-    }
-
-    fun retryPendingDownloadAfterActivation() {
-        val target = _pendingQrisDownload.value ?: return
-        if (isAccountDisabledByAdmin.value) {
-            _statusBanner.value = "Akses akun Anda sedang dinonaktifkan oleh admin."
-            return
-        }
-        if (!hasProAccess.value) {
-            _statusBanner.value = "Status Pro belum aktif. Kirim bukti pembayaran terlebih dahulu lalu tunggu konfirmasi admin."
-            return
-        }
-        _pendingQrisDownload.value = null
-        when (target) {
-            is ProDownloadTarget.SingleMp4 -> executeDownloadMp4(target.project)
-            is ProDownloadTarget.SingleGif -> executeDownloadGif(target.project)
-            is ProDownloadTarget.BatchMp4 -> executeDownloadBatchMp4(target.projects)
-        }
-    }
-
-    suspend fun preparePaymentProofWhatsAppIntents(
-        context: Context,
-        proofNote: String,
-        proofImageUri: Uri?,
-    ): List<Intent> {
-        val targetLabel = _pendingQrisDownload.value?.label.orEmpty()
-        val stagedFile = proofImageUri?.let { fileStorage.stagePaymentProofImage(it) }
-        val message = WhatsAppProofRouter.buildProofMessageText(
-            userEmail = currentUserEmail,
-            userName = currentUserDisplayName,
-            downloadTargetLabel = targetLabel,
-            proofNote = proofNote,
-        )
-        return WhatsAppProofRouter.buildWhatsAppLaunchIntents(
-            context = context,
-            message = message,
-            stagedProofImage = stagedFile,
-        )
-    }
-
     fun saveAdminAppConfig(updatedConfig: AppStudioConfig) {
         if (!isSuperAdmin) return
         viewModelScope.launch {
-            val res = repository.saveAppConfig(updatedConfig)
+            val res = repository.saveAppConfig(updatedConfig.copy(proGateEnabled = false, qrisImageBase64 = ""))
             _statusBanner.value = res.fold(
                 onSuccess = { "Pengaturan aplikasi admin berhasil disimpan & diterapkan ke semua pengguna." },
                 onFailure = { err -> "Gagal menyimpan konfigurasi admin: ${err.message}" },
-            )
-        }
-    }
-
-    fun uploadAdminQrisImage(uri: Uri) {
-        if (!isSuperAdmin) return
-        viewModelScope.launch {
-            val encoded = fileStorage.encodeQrisImageToBase64(uri)
-            if (encoded.isNullOrBlank()) {
-                _statusBanner.value = "Gagal memproses gambar QRIS (pastikan format gambar valid dan tidak terlalu besar)."
-                return@launch
-            }
-            val updated = appStudioConfig.value.copy(qrisImageBase64 = encoded)
-            val res = repository.saveAppConfig(updated)
-            _statusBanner.value = res.fold(
-                onSuccess = { "Gambar QRIS berhasil diunggah dan aktif di popup pembayaran." },
-                onFailure = { err -> "Gagal mengunggah QRIS: ${err.message}" },
-            )
-        }
-    }
-
-    fun clearAdminQrisImage() {
-        if (!isSuperAdmin) return
-        viewModelScope.launch {
-            val updated = appStudioConfig.value.copy(qrisImageBase64 = "")
-            val res = repository.saveAppConfig(updated)
-            _statusBanner.value = res.fold(
-                onSuccess = { "Gambar QRIS dihapus." },
-                onFailure = { err -> "Gagal menghapus QRIS: ${err.message}" },
             )
         }
     }
@@ -1869,7 +1828,6 @@ class StudioViewModel(
     fun addOrUpdateAdminMember(
         email: String,
         displayName: String,
-        proActive: Boolean,
         accountEnabled: Boolean,
         note: String,
     ) {
@@ -1886,7 +1844,7 @@ class StudioViewModel(
             val record = (existing ?: MemberAccessRecord(email = norm)).copy(
                 email = norm,
                 displayName = displayName.trim().ifBlank { existing?.displayName ?: norm.substringBefore('@') },
-                proActive = if (AdminConfig.isSuperAdminEmail(norm)) true else proActive,
+                proActive = AdminConfig.isSuperAdminEmail(norm) || (existing?.proActive == true),
                 accountEnabled = if (AdminConfig.isSuperAdminEmail(norm)) true else accountEnabled,
                 note = note.trim(),
             )
@@ -1894,25 +1852,6 @@ class StudioViewModel(
             _statusBanner.value = res.fold(
                 onSuccess = { "Data anggota $norm disimpan." },
                 onFailure = { err -> "Gagal menyimpan anggota: ${err.message}" },
-            )
-        }
-    }
-
-    fun toggleAdminMemberPro(member: MemberAccessRecord) {
-        if (!isSuperAdmin) return
-        if (AdminConfig.isSuperAdminEmail(member.email)) {
-            _statusBanner.value = "Akun admin utama selalu memiliki akses Pro."
-            return
-        }
-        viewModelScope.launch {
-            val updated = member.copy(proActive = !member.proActive)
-            val res = repository.adminUpsertMember(updated)
-            _statusBanner.value = res.fold(
-                onSuccess = {
-                    val status = if (updated.proActive) "PRO AKTIF" else "GRATIS"
-                    "Status ${member.email} diubah menjadi $status."
-                },
-                onFailure = { err -> "Gagal mengubah status Pro: ${err.message}" },
             )
         }
     }
@@ -2291,14 +2230,27 @@ class StudioViewModel(
         val lines = if (rawSentences.isEmpty()) {
             listOf(narration.trim().ifBlank { "Kisah sejarah Nusantara." })
         } else {
-            rawSentences.take(20)
+            rawSentences
         }
         val sliceMs = (totalDurationMs / lines.size).coerceAtLeast(1500L)
         return lines.mapIndexed { idx, line ->
             val start = idx * sliceMs
             val end = if (idx == lines.lastIndex) totalDurationMs.coerceAtLeast(start + 1500L) else (idx + 1) * sliceMs
-            SubtitleCue(startMs = start, endMs = end, text = line)
+            SubtitleCue(startMs = start, endMs = end, text = line.take(300))
         }
+    }
+
+    private fun compactSubtitlesForFirestore(cues: List<SubtitleCue>, totalDurationMs: Long): List<SubtitleCue> {
+        if (cues.size <= 30) {
+            return cues.map { it.copy(text = it.text.take(300)) }
+        }
+        val sampled = (0 until 30).map { i ->
+            val srcIdx = ((i.toDouble() * cues.size) / 30.0)
+                .toInt()
+                .coerceIn(0, cues.lastIndex)
+            cues[srcIdx].copy(text = cues[srcIdx].text.take(300))
+        }
+        return recalibrateSubtitles(sampled, totalDurationMs)
     }
 
     private fun recalibrateSubtitles(cues: List<SubtitleCue>, totalDurationMs: Long): List<SubtitleCue> {
@@ -2393,12 +2345,25 @@ class StudioViewModel(
         rawPrompt: String,
         selectedSegments: List<ParsedPromptSegment>,
         template: VideoTemplate,
+    ): GeneratedScriptResult = buildDraftFromTextChunks(
+        rawPrompt = rawPrompt,
+        chunks = selectedSegments.map { it.text },
+        template = template,
+        sourceLabel = "multi-prompt-auto",
+    )
+
+    private fun buildDraftFromTextChunks(
+        rawPrompt: String,
+        chunks: List<String>,
+        template: VideoTemplate,
+        sourceLabel: String,
     ): GeneratedScriptResult {
-        val safeSegments = selectedSegments
-        val firstHeadline = cleanPromptHeadline(safeSegments.firstOrNull()?.text.orEmpty(), 0)
-        val mainTitle = if (firstHeadline.length >= 6) firstHeadline else "Kisah ${safeSegments.size} Bagian"
-        val scenes = safeSegments.mapIndexed { idx, seg ->
-            val promptBody = seg.text.trim()
+        val safeChunks = chunks.map { it.trim() }.filter { it.isNotBlank() }.ifEmpty {
+            listOf(rawPrompt.trim().ifBlank { "Kisah Sejarah Nusantara" })
+        }
+        val firstHeadline = cleanPromptHeadline(safeChunks.firstOrNull().orEmpty(), 0)
+        val mainTitle = if (firstHeadline.length >= 6) firstHeadline else "Kisah ${safeChunks.size} Bagian"
+        val scenes = safeChunks.mapIndexed { idx, promptBody ->
             val role = inferRoleFromPrompt(promptBody)
             val env = inferEnvFromPrompt(promptBody, idx)
             val action = inferActionFromPrompt(promptBody, idx)
@@ -2416,7 +2381,7 @@ class StudioViewModel(
                 title = "Bagian ${idx + 1}: ${cleanPromptHeadline(promptBody, idx)}",
                 visualPrompt = promptBody,
                 narrationText = promptBody,
-                eraTag = "${template.title} • Bagian ${idx + 1}/${safeSegments.size}",
+                eraTag = "${template.title} • Bagian ${idx + 1}/${safeChunks.size}",
                 durationMs = durMs,
                 characterRole = role,
                 characterAction = action,
@@ -2428,11 +2393,11 @@ class StudioViewModel(
         val totalDur = scenes.sumOf { it.durationMs }.coerceAtLeast(5_000L)
         return GeneratedScriptResult(
             title = mainTitle.take(64),
-            eraLabel = "${scenes.size} Prompt Terpotong Otomatis",
+            eraLabel = "${scenes.size} Panel Narasi Tersinkron",
             fullNarration = fullNarration,
             scenes = scenes,
             subtitles = splitNarrationIntoCues(fullNarration, totalDur),
-            source = "multi-prompt-auto",
+            source = sourceLabel,
             enhancedPrompt = rawPrompt.trim(),
         )
     }
@@ -2726,6 +2691,97 @@ class StudioViewModel(
                     )
                 }
 
+        fun isMultiSentenceOrLongNarration(rawText: String): Boolean {
+            val clean = rawText.replace(Regex("""\s+"""), " ").trim()
+            if (clean.isBlank()) return false
+            val sentences = clean.split(Regex("""(?<=[.!?])\s+|\n+"""))
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+            if (sentences.size >= 2) return true
+            return clean.split(" ").count { it.isNotBlank() } >= 14
+        }
+
+        fun splitNarrationIntoPanelSegments(rawText: String, targetCount: Int): List<String> {
+            val safeTarget = targetCount.coerceAtLeast(1)
+            val clean = rawText.replace("\r\n", "\n").replace("\r", "\n").trim()
+            if (clean.isBlank()) return List(safeTarget) { "" }
+            if (safeTarget == 1) return listOf(clean.replace(Regex("""\s+"""), " "))
+
+            val multi = parseMultiPromptSegments(clean)
+            if (multi.size >= 2) {
+                val segTexts = multi.map { it.text }
+                if (segTexts.size == safeTarget) return segTexts
+                if (segTexts.size > safeTarget) {
+                    return groupUnitsChronologically(segTexts, safeTarget)
+                }
+            }
+
+            var units = clean.split(Regex("""(?<=[.!?])\s+|\n+"""))
+                .map { it.replace(Regex("""\s+"""), " ").trim() }
+                .filter { it.isNotBlank() }
+
+            if (units.size < safeTarget) {
+                val expanded = mutableListOf<String>()
+                for (u in units) {
+                    val wordCount = u.split(" ").count { it.isNotBlank() }
+                    if (wordCount >= 7) {
+                        val clauses = u.split(Regex("""(?<=[,;—–:])\s+"""))
+                            .map { it.trim() }
+                            .filter { it.isNotBlank() }
+                        if (clauses.size >= 2) expanded.addAll(clauses) else expanded.add(u)
+                    } else {
+                        expanded.add(u)
+                    }
+                }
+                units = expanded
+            }
+
+            if (units.size >= safeTarget) {
+                return groupUnitsChronologically(units, safeTarget)
+            }
+
+            val words = clean.split(Regex("""\s+""")).filter { it.isNotBlank() }
+            if (words.size >= safeTarget) {
+                return (0 until safeTarget).map { i ->
+                    val start = (i * words.size) / safeTarget
+                    val end = ((i + 1) * words.size) / safeTarget
+                    words.subList(start, end.coerceAtLeast(start + 1)).joinToString(" ")
+                }
+            }
+
+            return (0 until safeTarget).map { i ->
+                if (words.isEmpty()) "" else words[i.coerceAtMost(words.lastIndex)]
+            }
+        }
+
+        private fun groupUnitsChronologically(units: List<String>, targetCount: Int): List<String> {
+            if (units.size <= targetCount) return units
+            val totalWeight = units.sumOf { it.length.coerceAtLeast(1) }.toDouble()
+            val result = mutableListOf<String>()
+            var cursor = 0
+            for (bucketIdx in 0 until targetCount) {
+                val remainingBuckets = targetCount - bucketIdx
+                if (bucketIdx == targetCount - 1) {
+                    result.add(units.subList(cursor, units.size).joinToString(" "))
+                    break
+                }
+                val remainingUnits = units.size - cursor
+                val maxTake = (remainingUnits - remainingBuckets + 1).coerceAtLeast(1)
+                val targetEndWeight = ((bucketIdx + 1).toDouble() / targetCount.toDouble()) * totalWeight
+                val buf = mutableListOf<String>()
+                while (cursor < units.size && buf.size < maxTake) {
+                    buf.add(units[cursor])
+                    cursor++
+                    val consumedWeight = units.subList(0, cursor).sumOf { it.length.coerceAtLeast(1) }.toDouble()
+                    if (consumedWeight >= targetEndWeight && (units.size - cursor) >= remainingBuckets - 1) {
+                        break
+                    }
+                }
+                result.add(buf.joinToString(" "))
+            }
+            return result
+        }
+
         fun resolveIsAccountDisabled(
             userEmail: String?,
             memberRecords: List<MemberAccessRecord>,
@@ -2740,9 +2796,7 @@ class StudioViewModel(
             memberRecords: List<MemberAccessRecord>,
         ): Boolean {
             if (AdminConfig.isSuperAdminEmail(userEmail)) return true
-            if (memberRecords.any { !it.accountEnabled }) return false
-            if (!appConfig.proGateEnabled) return true
-            return memberRecords.any { it.proActive && it.accountEnabled }
+            return !memberRecords.any { !it.accountEnabled }
         }
     }
 }

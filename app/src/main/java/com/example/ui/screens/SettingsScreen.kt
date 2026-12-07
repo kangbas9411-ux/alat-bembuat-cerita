@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -104,11 +103,7 @@ fun SettingsScreen(
     adminMembers: List<MemberAccessRecord> = emptyList(),
     adminProjects: List<VideoProject> = emptyList(),
     onSaveAdminAppConfig: (AppStudioConfig) -> Unit = {},
-    onUploadAdminQrisImage: (Uri) -> Unit = {},
-    onClearAdminQrisImage: () -> Unit = {},
-    onPreviewQrisPopup: () -> Unit = {},
-    onAdminAddOrUpdateMember: (String, String, Boolean, Boolean, String) -> Unit = { _, _, _, _, _ -> },
-    onAdminToggleMemberPro: (MemberAccessRecord) -> Unit = {},
+    onAdminAddOrUpdateMember: (String, String, Boolean, String) -> Unit = { _, _, _, _ -> },
     onAdminToggleMemberEnabled: (MemberAccessRecord) -> Unit = {},
     onAdminDeleteMember: (MemberAccessRecord) -> Unit = {},
     onAdminDeleteVideoProject: (VideoProject) -> Unit = {},
@@ -253,16 +248,15 @@ fun SettingsScreen(
                             )
                         }
                         val statusBadgeText = when {
-                            isSuperAdmin -> "ADMIN PRO"
+                            isSuperAdmin -> "ADMIN"
                             isAccountDisabledByAdmin -> "NONAKTIF"
-                            hasProAccess -> "PRO AKTIF"
-                            else -> "PRO TERKUNCI"
+                            else -> "GRATIS"
                         }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = when {
                                 isAccountDisabledByAdmin -> MaterialTheme.colorScheme.errorContainer
-                                isSuperAdmin || hasProAccess -> MaterialTheme.colorScheme.primary
+                                isSuperAdmin -> MaterialTheme.colorScheme.primary
                                 else -> MaterialTheme.colorScheme.secondaryContainer
                             },
                         ) {
@@ -272,7 +266,7 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = when {
                                     isAccountDisabledByAdmin -> MaterialTheme.colorScheme.error
-                                    isSuperAdmin || hasProAccess -> MaterialTheme.colorScheme.onPrimary
+                                    isSuperAdmin -> MaterialTheme.colorScheme.onPrimary
                                     else -> MaterialTheme.colorScheme.onSecondaryContainer
                                 },
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -314,11 +308,7 @@ fun SettingsScreen(
                     members = adminMembers,
                     projects = adminProjects,
                     onSaveAppConfig = onSaveAdminAppConfig,
-                    onUploadQrisImage = onUploadAdminQrisImage,
-                    onClearQrisImage = onClearAdminQrisImage,
-                    onPreviewQrisPopup = onPreviewQrisPopup,
                     onAddOrUpdateMember = onAdminAddOrUpdateMember,
-                    onToggleMemberPro = onAdminToggleMemberPro,
                     onToggleMemberEnabled = onAdminToggleMemberEnabled,
                     onDeleteMember = onAdminDeleteMember,
                     onDeleteVideoProject = onAdminDeleteVideoProject,

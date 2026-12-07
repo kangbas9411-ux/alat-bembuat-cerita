@@ -297,9 +297,30 @@ class Mp4VideoAssembler(private val context: Context) {
     ) {
         val assets = spec.assets
         val sceneCount = assets.size
-        val sceneDuration = (totalDurationMs / sceneCount).coerceAtLeast(1000L)
-        val sceneIndex = (timeMs / sceneDuration).toInt().coerceIn(0, sceneCount - 1)
-        val sceneLocalMs = (timeMs - sceneIndex * sceneDuration).coerceAtLeast(0L)
+        val rawDurations = LongArray(sceneCount) { i ->
+            assets[i].scene.durationMs.coerceAtLeast(1000L)
+        }
+        val rawTotal = rawDurations.sum().coerceAtLeast(1L)
+        var accStartMs = 0L
+        var sceneIndex = sceneCount - 1
+        var sceneDuration = (totalDurationMs / sceneCount).coerceAtLeast(1000L)
+        var sceneLocalMs = 0L
+        for (i in 0 until sceneCount) {
+            val scaledDur = if (i == sceneCount - 1) {
+                (totalDurationMs - accStartMs).coerceAtLeast(1000L)
+            } else {
+                kotlin.math.round((rawDurations[i].toDouble() / rawTotal.toDouble()) * totalDurationMs.toDouble())
+                    .toLong()
+                    .coerceAtLeast(1000L)
+            }
+            if (timeMs < accStartMs + scaledDur || i == sceneCount - 1) {
+                sceneIndex = i
+                sceneDuration = scaledDur
+                sceneLocalMs = (timeMs - accStartMs).coerceAtLeast(0L)
+                break
+            }
+            accStartMs += scaledDur
+        }
         val sceneProgress = (sceneLocalMs.toFloat() / sceneDuration.toFloat()).coerceIn(0f, 1f)
         val timeSec = timeMs / 1000f
 

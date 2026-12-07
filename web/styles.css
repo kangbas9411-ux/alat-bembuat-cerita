@@ -37,6 +37,65 @@ html, body {
   padding-bottom: 58px;
 }
 
+/* Mandatory Auth Gate Screen */
+.auth-gate {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 14px;
+}
+
+.auth-gate-card {
+  width: 100%;
+  max-width: 420px;
+  background: var(--surface);
+  border: 1px solid rgba(47, 211, 131, 0.25);
+  border-radius: 22px;
+  padding: 24px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.auth-gate-logo {
+  width: 60px;
+  height: 60px;
+  border-radius: 18px;
+  background: var(--emerald-dark);
+  color: var(--primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 30px;
+}
+
+.auth-gate-title {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--primary);
+}
+
+/* Compact Per-Panel Preview Pager */
+.preview-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--surface-high);
+  border-radius: 12px;
+  padding: 4px 6px;
+}
+
+.preview-pager-btn {
+  min-height: 32px !important;
+  min-width: 44px;
+  padding: 4px 10px !important;
+}
+
 /* Slim Sticky Top Bar */
 .top-bar {
   position: sticky;
@@ -640,52 +699,7 @@ input[type="checkbox"].switch:checked::after {
   line-height: 1.1;
 }
 
-/* Modal QRIS */
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(4, 10, 7, 0.82);
-  backdrop-filter: blur(4px);
-  z-index: 100;
-  display: none;
-  align-items: center;
-  justify-content: center;
-  padding: 12px;
-}
-
-.modal-backdrop.open {
-  display: flex;
-}
-
-.modal-card {
-  width: 100%;
-  max-width: 440px;
-  max-height: 92vh;
-  overflow-y: auto;
-  background: var(--surface);
-  border-radius: 20px;
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
-}
-
-.qris-frame {
-  background: #ffffff;
-  border-radius: 14px;
-  padding: 10px;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  max-width: 240px;
-  margin: 0 auto;
-}
-
-.qris-frame img {
-  width: 100%;
-  max-height: 220px;
-  object-fit: contain;
-}
+/* Toast & List Elements */
 
 .toast-bar {
   position: fixed;

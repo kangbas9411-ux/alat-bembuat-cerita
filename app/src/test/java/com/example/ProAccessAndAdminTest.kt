@@ -1,10 +1,10 @@
 package com.example
 
-import com.example.data.WhatsAppProofRouter
 import com.example.model.AdminConfig
 import com.example.model.AppStudioConfig
 import com.example.model.MemberAccessRecord
 import com.example.viewmodel.StudioViewModel
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,19 +24,19 @@ class ProAccessAndAdminTest {
     }
 
     @Test
-    fun superAdminsAlwaysHaveProEvenWhenGateOnOrMemberRecordsEmpty() {
-        val strictConfig = AppStudioConfig(proGateEnabled = true)
+    fun superAdminsAlwaysHaveAccessEvenIfDisabledRecordExists() {
+        val cfg = AppStudioConfig(proGateEnabled = false)
         assertTrue(
             StudioViewModel.resolveHasProAccess(
                 userEmail = "kangbas9411@gmail.com",
-                appConfig = strictConfig,
+                appConfig = cfg,
                 memberRecords = emptyList(),
             )
         )
         assertTrue(
             StudioViewModel.resolveHasProAccess(
                 userEmail = "tomyabdy@gmail.com",
-                appConfig = strictConfig,
+                appConfig = cfg,
                 memberRecords = listOf(
                     MemberAccessRecord(
                         email = "tomyabdy@gmail.com",
@@ -60,35 +60,35 @@ class ProAccessAndAdminTest {
     }
 
     @Test
-    fun regularUsersNeedAdminProActivationAndActiveAccountState() {
-        val strictConfig = AppStudioConfig(proGateEnabled = true)
+    fun enabledUsersHaveFreeAccessWhileDisabledUsersAreBlocked() {
+        val cfg = AppStudioConfig(proGateEnabled = true)
         val freeMember = listOf(
             MemberAccessRecord(email = "user@gmail.com", proActive = false, accountEnabled = true)
         )
-        assertFalse(StudioViewModel.resolveHasProAccess("user@gmail.com", strictConfig, freeMember))
-
-        val proMember = listOf(
-            MemberAccessRecord(email = "user@gmail.com", proActive = true, accountEnabled = true)
-        )
-        assertTrue(StudioViewModel.resolveHasProAccess("user@gmail.com", strictConfig, proMember))
+        assertTrue(StudioViewModel.resolveHasProAccess("user@gmail.com", cfg, freeMember))
 
         val disabledMember = listOf(
             MemberAccessRecord(email = "user@gmail.com", proActive = true, accountEnabled = false)
         )
         assertTrue(StudioViewModel.resolveIsAccountDisabled("user@gmail.com", disabledMember))
-        assertFalse(StudioViewModel.resolveHasProAccess("user@gmail.com", strictConfig, disabledMember))
+        assertFalse(StudioViewModel.resolveHasProAccess("user@gmail.com", cfg, disabledMember))
     }
 
     @Test
-    fun whatsappProofMessageNeverExposesPhoneNumber() {
-        val msg = WhatsAppProofRouter.buildProofMessageText(
-            userEmail = "user@gmail.com",
-            userName = "Budi",
-            downloadTargetLabel = "Video MP4: Malin Kundang",
-            proofNote = "Transfer Rp50.000",
-        )
-        assertFalse(msg.contains("085266709411"))
-        assertFalse(msg.contains("6285266709411"))
-        assertTrue(msg.contains("Transfer Rp50.000"))
+    fun longGptNarrationSplitsCleanlyPerCollagePanelWithoutCombining() {
+        val gptNarration = """
+            Malin Kundang hidup sederhana bersama ibunya di tepi pantai.
+            Suatu hari ia berlayar merantau mencari nasib di negeri seberang.
+            Bertahun kemudian ia pulang sebagai saudagar kaya raya di atas kapal megah.
+            Namun kesombongannya membuatnya menolak mengakui sang ibu kandung.
+        """.trimIndent()
+
+        val panels = StudioViewModel.splitNarrationIntoPanelSegments(gptNarration, targetCount = 4)
+        assertEquals(4, panels.size)
+        assertTrue(panels[0].contains("tepi pantai"))
+        assertFalse(panels[0].contains("saudagar kaya"))
+        assertTrue(panels[1].contains("berlayar merantau"))
+        assertTrue(panels[2].contains("saudagar kaya"))
+        assertTrue(panels[3].contains("ibu kandung"))
     }
 }

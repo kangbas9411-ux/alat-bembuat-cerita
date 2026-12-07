@@ -38,6 +38,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Download
@@ -124,8 +126,15 @@ import com.example.ui.components.StudioQuickTool
 import com.example.ui.components.StudioQuickVoicePanel
 import com.example.ui.components.VoiceGenderFilter
 import com.example.ui.components.formatDuration
+import com.example.viewmodel.StudioViewModel
 import java.io.File
 import java.util.Locale
+
+private data class PreviewPanelSlide(
+    val media: ImportedSceneMedia?,
+    val narration: String,
+    val mood: StoryMood,
+)
 
 private val HISTORICAL_PROMPT_SUGGESTIONS = listOf(
     "Malin Kundang",
@@ -242,30 +251,104 @@ fun VideoStudioScreen(
         }
     )
 
-    val previewSampleText = remember(promptAssistState, activeProject, promptInput) {
+    val previewSlides = remember(
+        promptAssistState,
+        detectedMultiPrompts,
+        importedMedia,
+        promptInput,
+        safeVideoCount,
+    ) {
+        val imageItems = importedMedia.filter { !it.isVideo }
         val ready = promptAssistState as? PromptAssistState.Ready
-        when {
-            ready != null -> ready.draft.subtitles.firstOrNull()?.text
-                ?: ready.draft.scenes.firstOrNull()?.narrationText
-                ?: "Narasi: ${ready.draft.title}"
-            activeProject != null -> activeProject.subtitles.firstOrNull()?.text
-                ?: activeProject.narrationScript.take(80)
-            promptInput.isNotBlank() -> "${promptInput.trim()} — kisah sejarah penuh ketegangan."
-            else -> "Teks narasi sejarah — geser lokasi dengan jari Anda."
+        val selectedMulti = if (detectedMultiPrompts.size >= 2) {
+            detectedMultiPrompts.filter { it.isSelected }.ifEmpty { detectedMultiPrompts }
+        } else {
+            emptyList()
         }
-    }
 
-    val activeStoryMood = remember(promptAssistState, promptInput, activeProject) {
-        val ready = promptAssistState as? PromptAssistState.Ready
-        when {
-            ready != null && ready.draft.scenes.isNotEmpty() -> ready.draft.scenes.first().sceneMood
-            else -> StoryMood.inferFromTextAndAction(
-                title = activeProject?.title ?: promptInput,
-                visualPrompt = promptInput,
-                narrationText = activeProject?.narrationScript ?: promptInput,
+        val slidePairs: List<Pair<String, StoryMood>> = when {
+            ready != null && ready.draft.scenes.isNotEmpty() -> {
+                ready.draft.scenes.map { sc -> sc.narrationText to sc.sceneMood }
+            }
+            selectedMulti.isNotEmpty() -> {
+                selectedMulti.map { seg -> seg.text to seg.mood }
+            }
+            imageItems.size >= 2 -> {
+                val chunks = if (StudioViewModel.isMultiSentenceOrLongNarration(promptInput)) {
+                    StudioViewModel.splitNarrationIntoPanelSegments(promptInput, imageItems.size)
+                } else {
+                    val base = promptInput.trim().ifBlank { "Kisah sejarah Nusantara" }
+                    List(imageItems.size) { i -> "$base — Adegan Panel ${i + 1}" }
+                }
+                chunks.map { chunk ->
+                    chunk to StoryMood.inferFromTextAndAction(
+                        title = promptInput,
+                        visualPrompt = chunk,
+                        narrationText = chunk,
+                    )
+                }
+            }
+            StudioViewModel.isMultiSentenceOrLongNarration(promptInput) -> {
+                val chunks = StudioViewModel.splitNarrationIntoPanelSegments(promptInput, safeVideoCount)
+                chunks.map { chunk ->
+                    chunk to StoryMood.inferFromTextAndAction(
+                        title = promptInput,
+                        visualPrompt = chunk,
+                        narrationText = chunk,
+                    )
+                }
+            }
+            promptInput.isNotBlank() -> {
+                listOf(
+                    "${promptInput.trim()} — kisah sejarah penuh ketegangan." to StoryMood.inferFromTextAndAction(
+                        title = promptInput,
+                        visualPrompt = promptInput,
+                        narrationText = promptInput,
+                    )
+                )
+            }
+            else -> {
+                listOf("Teks narasi sejarah — geser lokasi dengan jari Anda." to StoryMood.CALM)
+            }
+        }
+
+        val totalSlides = maxOf(imageItems.size, slidePairs.size, 1)
+        (0 until totalSlides).map { idx ->
+            val pair = slidePairs.getOrElse(idx) { slidePairs.last() }
+            val mediaForIdx = if (imageItems.isNotEmpty()) {
+                imageItems.firstOrNull { it.matchedSceneIndex == idx }
+                    ?: imageItems.getOrNull(idx % imageItems.size)
+            } else {
+                null
+            }
+            PreviewPanelSlide(
+                media = mediaForIdx,
+                narration = pair.first,
+                mood = pair.second,
             )
         }
     }
+
+    var previewPanelIndex by remember { mutableStateOf(0) }
+    LaunchedEffect(previewSlides.size) {
+        if (previewPanelIndex >= previewSlides.size) {
+            previewPanelIndex = 0
+        }
+    }
+    val safePanelIndex = previewPanelIndex.coerceIn(0, previewSlides.lastIndex)
+    val currentPreviewSlide = previewSlides[safePanelIndex]
+
+    val previewSampleText = remember(activeProject, currentPreviewSlide) {
+        if (activeProject != null && playableFile != null) {
+            activeProject.subtitles.firstOrNull()?.text
+                ?: StudioViewModel.splitNarrationIntoPanelSegments(activeProject.narrationScript, 1).firstOrNull()
+                ?: activeProject.title
+        } else {
+            currentPreviewSlide.narration
+        }
+    }
+
+    val activeStoryMood = currentPreviewSlide.mood
 
     val previewFrameModifier = if (selectedAspectRatio == VideoAspectRatio.PORTRAIT_9_16) {
         Modifier
@@ -325,8 +408,7 @@ fun VideoStudioScreen(
                             " • " +
                             (if (selectedBatchMode == BatchOutputMode.SEPARATE_FIVE) "$safeVideoCount Terpisah" else "Komplit") +
                             " • " +
-                            (if (localConfig.economyMode) "Hemat" else "API") +
-                            (if (!hasProAccess) " • PRO" else "")
+                            (if (localConfig.economyMode) "Hemat" else "API")
                         Text(
                             text = appStudioConfig.appSubtitle.ifBlank { defaultSubtitle },
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
@@ -563,7 +645,7 @@ fun VideoStudioScreen(
                         }
 
                         else -> {
-                            val coverImage = importedMedia.firstOrNull { !it.isVideo }
+                            val coverImage = currentPreviewSlide.media
                             val infiniteTransition = rememberInfiniteTransition(label = "mood_gif_preview")
                             val pulseScale by infiniteTransition.animateFloat(
                                 initialValue = 1.0f,
@@ -660,6 +742,52 @@ fun VideoStudioScreen(
                                         onSizeCommit = onCaptionSizeChange,
                                     )
                                 }
+                            }
+                        }
+                    }
+
+                    if (playableFile == null && renderProgress !is RenderProgress.Running && previewSlides.size >= 2) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("preview_panel_pager"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    previewPanelIndex = if (safePanelIndex > 0) safePanelIndex - 1 else previewSlides.lastIndex
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("preview_prev_panel_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ChevronLeft,
+                                    contentDescription = "Panel sebelumnya",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Text(
+                                text = "Panel ${safePanelIndex + 1} / ${previewSlides.size} • Narasi Tersinkron",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.testTag("preview_panel_indicator"),
+                            )
+                            IconButton(
+                                onClick = {
+                                    previewPanelIndex = (safePanelIndex + 1) % previewSlides.size
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("preview_next_panel_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ChevronRight,
+                                    contentDescription = "Panel berikutnya",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
                             }
                         }
                     }

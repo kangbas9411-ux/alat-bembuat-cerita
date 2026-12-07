@@ -25,8 +25,6 @@ import {
 // Constants & Config
 // =========================================================================
 const SUPER_ADMIN_EMAILS = new Set(["kangbas9411@gmail.com", "tomyabdy@gmail.com"]);
-// Internal WhatsApp proof destination (never displayed anywhere in UI).
-const WA_PROOF_DEST = ["6285", "2667", "09411"].join("");
 const FIRESTORE_DB_ID = "ai-studio-android-kisahlay-cc6cecb3-00ea-4b9c-970f-9405ad29aeda";
 
 const FIREBASE_WEB_CONFIG = {
@@ -102,14 +100,14 @@ const PLATFORMS = [
 // State
 // =========================================================================
 const DEFAULT_APP_CONFIG = {
-  proGateEnabled: true,
+  proGateEnabled: false,
   appTitle: "Studio Video Sejarah",
   appSubtitle: "",
   announcementText: "",
-  proBannerTitle: "Akses Pro KisahLayar",
-  proPriceLabel: "Aktivasi Pro untuk Mengunduh Video & GIF",
+  proBannerTitle: "Akses Gratis KisahLayar",
+  proPriceLabel: "Semua fitur sementara gratis untuk pengguna login",
   proBenefitsText: "Unduh Video & GIF tanpa batas, semua rasio layar, suara kustom, & musik narasi.",
-  qrisTitle: "Scan QRIS untuk Aktivasi Pro",
+  qrisTitle: "Akses Studio Gratis",
   qrisImageBase64: "",
   promptSuggestions: [
     "Malin Kundang",
@@ -147,6 +145,7 @@ const state = {
   importedMedia: [], // { id, name, dataUrl, moodHint }
   parsedPromptParts: [], // { index, text, mood, isSelected }
   lastParsedPromptRaw: "",
+  previewPanelIdx: 0,
   scriptDraft: null,
   isGenerating: false,
   economyMode: true,
@@ -158,14 +157,11 @@ const state = {
   activeProject: null,
   savedProjects: [], // { id, title, prompt, templateId, aspectRatio, durationMs, videoUrl, videoBlob, gifUrl, gifBlob, createdAt }
 
-  // Auth, Pro & Admin
+  // Auth & Admin
   currentUser: null,
   appConfig: { ...DEFAULT_APP_CONFIG, ...loadLocal("kl_cached_app_config", {}) },
   memberRecords: [],
   adminMembers: [],
-  pendingDownloadAction: null,
-  isAdminQrisPreview: false,
-  qrisProofImageFile: null,
   adminEditablePresets: [...DEFAULT_APP_CONFIG.promptSuggestions],
   adminDisabledTemplates: [],
   adminDisabledQuickTools: [],
@@ -177,6 +173,7 @@ let unsubConfig = null;
 let unsubSelfMembers = null;
 let unsubAdminMembers = null;
 let previewAnimFrame = 0;
+let previewDrawSeq = 0;
 let cachedSpeechVoices = [];
 
 function refreshSpeechVoicesCache() {
@@ -233,9 +230,7 @@ function isAccountDisabled() {
 
 function hasProAccess() {
   if (isSuperAdmin()) return true;
-  if (isAccountDisabled()) return false;
-  if (!state.appConfig.proGateEnabled) return true;
-  return state.memberRecords.some((m) => m.proActive === true && m.accountEnabled !== false);
+  return !isAccountDisabled();
 }
 
 function showToast(msg) {
@@ -374,12 +369,14 @@ function subscribeAdminMembers() {
 }
 
 async function handleGoogleSignIn() {
+  const noticeEl = document.getElementById("authNoticeText");
+  const gateNoticeEl = document.getElementById("gateAuthNoticeText");
+  if (noticeEl) noticeEl.classList.add("hidden");
+  if (gateNoticeEl) gateNoticeEl.classList.add("hidden");
   if (!auth) {
     showToast("Layanan Google Sign-In sedang tidak tersedia.");
     return;
   }
-  const noticeEl = document.getElementById("authNoticeText");
-  noticeEl.classList.add("hidden");
   try {
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: "select_account" });
@@ -388,11 +385,23 @@ async function handleGoogleSignIn() {
   } catch (err) {
     const code = err?.code || "";
     if (code === "auth/unauthorized-domain") {
-      noticeEl.textContent = `Domain "${location.hostname}" belum ditambahkan di Firebase Console -> Authentication -> Settings -> Authorized domains. Tambahkan domain ini agar login Google aktif di Cloudflare.`;
-      noticeEl.classList.remove("hidden");
+      const msg = `Domain "${location.hostname}" belum ditambahkan di Firebase Console -> Authentication -> Settings -> Authorized domains. Tambahkan domain ini agar login Google aktif di Cloudflare.`;
+      if (noticeEl) {
+        noticeEl.textContent = msg;
+        noticeEl.classList.remove("hidden");
+      }
+      if (gateNoticeEl) {
+        gateNoticeEl.textContent = msg;
+        gateNoticeEl.classList.remove("hidden");
+      }
       showToast("Tambahkan domain Cloudflare ini di Firebase Authorized Domains.");
     } else if (code !== "auth/popup-closed-by-user") {
-      showToast("Gagal masuk Google: " + (err?.message || code));
+      const errMsg = "Gagal masuk Google: " + (err?.message || code);
+      if (gateNoticeEl) {
+        gateNoticeEl.textContent = errMsg;
+        gateNoticeEl.classList.remove("hidden");
+      }
+      showToast(errMsg);
     }
   }
 }
@@ -691,6 +700,108 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+function isMultiSentenceOrLongNarration(rawText) {
+  const clean = String(rawText || "").replace(/\s+/g, " ").trim();
+  if (!clean) return false;
+  const sentences = clean.split(/(?<=[.!?])\s+/).filter((s) => s.trim().length > 4);
+  const words = clean.split(/\s+/).filter(Boolean);
+  const paragraphs = String(rawText || "").trim().split(/\n\s*\n+/).filter((p) => p.trim().length > 6);
+  return sentences.length >= 2 || paragraphs.length >= 2 || words.length >= 16;
+}
+
+function groupUnitsChronologically(units, targetCount) {
+  if (!units.length || targetCount <= 1) return [units.join(" ").trim()];
+  if (units.length <= targetCount) {
+    const out = units.map((u) => u.trim());
+    while (out.length < targetCount) {
+      // Split longest bucket so every panel gets its own phrase
+      let maxIdx = 0;
+      for (let i = 1; i < out.length; i++) {
+        if (out[i].length > out[maxIdx].length) maxIdx = i;
+      }
+      const words = out[maxIdx].split(/\s+/).filter(Boolean);
+      if (words.length >= 4) {
+        const mid = Math.ceil(words.length / 2);
+        const left = words.slice(0, mid).join(" ");
+        const right = words.slice(mid).join(" ");
+        out.splice(maxIdx, 1, left, right);
+      } else {
+        out.push(out[out.length - 1]);
+      }
+    }
+    return out.slice(0, targetCount);
+  }
+  const totalChars = units.reduce((sum, u) => sum + u.length, 0);
+  const result = [];
+  let cursor = 0;
+  let consumedChars = 0;
+  for (let b = 0; b < targetCount; b++) {
+    const remainingBuckets = targetCount - b;
+    const remainingUnits = units.length - cursor;
+    if (remainingBuckets === 1) {
+      result.push(units.slice(cursor).join(" ").trim());
+      break;
+    }
+    const targetCharsPerBucket = Math.max(1, (totalChars - consumedChars) / remainingBuckets);
+    const bucket = [];
+    let bucketLen = 0;
+    while (cursor < units.length && (units.length - cursor) >= remainingBuckets) {
+      const next = units[cursor];
+      if (bucket.length > 0 && bucketLen + next.length > targetCharsPerBucket * 1.15) break;
+      bucket.push(next);
+      bucketLen += next.length + 1;
+      consumedChars += next.length;
+      cursor++;
+      if (bucketLen >= targetCharsPerBucket) break;
+    }
+    if (!bucket.length && cursor < units.length) {
+      bucket.push(units[cursor]);
+      consumedChars += units[cursor].length;
+      cursor++;
+    }
+    result.push(bucket.join(" ").trim());
+  }
+  return result;
+}
+
+function splitNarrationToCount(rawText, targetCount) {
+  const safeCount = Math.max(1, Number(targetCount) || 1);
+  const cleaned = String(rawText || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+  if (!cleaned) return Array.from({ length: safeCount }, (_, i) => `Adegan ${i + 1}`);
+  if (safeCount === 1) return [cleaned.replace(/\s+/g, " ").trim()];
+
+  const paragraphs = cleaned.split(/\n\s*\n+/).map((p) => p.replace(/\s+/g, " ").trim()).filter(Boolean);
+  if (paragraphs.length >= safeCount) {
+    return groupUnitsChronologically(paragraphs, safeCount);
+  }
+
+  const singleLine = cleaned.replace(/\s+/g, " ").trim();
+  const sentences = singleLine.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+  if (sentences.length >= safeCount) {
+    return groupUnitsChronologically(sentences, safeCount);
+  }
+
+  const clauses = singleLine.split(/(?<=[,;:.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+  if (clauses.length >= safeCount) {
+    return groupUnitsChronologically(clauses, safeCount);
+  }
+
+  const words = singleLine.split(/\s+/).filter(Boolean);
+  if (words.length <= safeCount) {
+    return words.map((w, i) => w || `Adegan ${i + 1}`).concat(
+      Array.from({ length: Math.max(0, safeCount - words.length) }, (_, k) => words[k % Math.max(1, words.length)] || singleLine)
+    ).slice(0, safeCount);
+  }
+
+  const out = [];
+  for (let i = 0; i < safeCount; i++) {
+    const start = Math.floor((i * words.length) / safeCount);
+    const end = Math.floor(((i + 1) * words.length) / safeCount);
+    out.push(words.slice(start, Math.max(start + 1, end)).join(" "));
+  }
+  return out;
+}
+
 function buildStoryDraft(topicInput, count) {
   const parts = state.parsedPromptParts || [];
   if (parts.length >= 2) {
@@ -699,7 +810,7 @@ function buildStoryDraft(topicInput, count) {
     const firstTitle = cleanPromptHeadline(activeParts[0]?.text, 0);
     const scenes = activeParts.map((seg, i) => {
       const words = seg.text.split(/\s+/).filter(Boolean).length;
-      const durMs = Math.min(12000, Math.max(4200, Math.round((words / 2.35) * 1000)));
+      const durMs = Math.min(12000, Math.max(4000, Math.round((words / 2.35) * 1000)));
       return {
         index: i,
         title: `Bagian ${i + 1}: ${cleanPromptHeadline(seg.text, i)}`,
@@ -716,7 +827,28 @@ function buildStoryDraft(topicInput, count) {
   }
 
   const topic = (topicInput || "Kisah Sejarah Nusantara").trim();
-  const safeCount = Math.max(1, Number(count) || 5);
+  const safeCount = Math.max(1, Number(count) || (state.importedMedia.length >= 2 ? state.importedMedia.length : 5));
+
+  if (isMultiSentenceOrLongNarration(topic)) {
+    const segments = splitNarrationToCount(topic, safeCount);
+    const scenes = segments.map((segText, i) => {
+      const words = segText.split(/\s+/).filter(Boolean).length;
+      const durMs = Math.min(12000, Math.max(3800, Math.round((words / 2.35) * 1000)));
+      return {
+        index: i,
+        title: `Panel ${i + 1}: ${cleanPromptHeadline(segText, i)}`,
+        mood: inferMoodFromText(segText),
+        narration: segText,
+        durationMs: durMs,
+      };
+    });
+    return {
+      title: cleanPromptHeadline(topic, 0) || "Kisah Sejarah",
+      scenes,
+      fullNarration: scenes.map((s) => s.narration).join(" "),
+    };
+  }
+
   const phases = [
     { label: "Awal Kisah", mood: "CALM", action: "Di desa pesisir Nusantara yang damai, kisah ini pun bermula penuh harapan." },
     { label: "Perjalanan & Ujian", mood: "HAPPY", action: "Langkah demi langkah ditempuh melewati lautan dan tantangan baru." },
@@ -742,6 +874,61 @@ function buildStoryDraft(topicInput, count) {
     scenes,
     fullNarration: scenes.map((s) => s.narration).join(" "),
   };
+}
+
+function resolvePreviewSlides() {
+  const media = state.importedMedia || [];
+  const draftScenes = state.scriptDraft?.scenes || [];
+  if (draftScenes.length) {
+    const total = media.length >= 2 && media.length > draftScenes.length ? media.length : draftScenes.length;
+    return Array.from({ length: total }, (_, i) => {
+      const sc = draftScenes[i % draftScenes.length];
+      return {
+        imageUrl: media.length ? media[i % media.length].dataUrl : null,
+        narration: sc.narration,
+        mood: sc.mood || inferMoodFromText(sc.narration),
+      };
+    });
+  }
+
+  const selectedParts = (state.parsedPromptParts || []).filter((p) => p.isSelected);
+  if (selectedParts.length >= 2) {
+    const total = media.length >= 2 ? Math.max(media.length, selectedParts.length) : selectedParts.length;
+    return Array.from({ length: total }, (_, i) => {
+      const seg = selectedParts[i % selectedParts.length];
+      return {
+        imageUrl: media.length ? media[i % media.length].dataUrl : null,
+        narration: seg.text,
+        mood: seg.mood || inferMoodFromText(seg.text),
+      };
+    });
+  }
+
+  const rawPrompt = (state.promptInput || "").trim();
+  if (isMultiSentenceOrLongNarration(rawPrompt)) {
+    const count = media.length >= 2 ? media.length : Math.max(1, Number(state.targetVideoCount) || 5);
+    const chunks = splitNarrationToCount(rawPrompt, count);
+    return chunks.map((txt, i) => ({
+      imageUrl: media.length ? media[i % media.length].dataUrl : null,
+      narration: txt,
+      mood: inferMoodFromText(txt),
+    }));
+  }
+
+  if (media.length >= 2) {
+    const previewDraft = buildStoryDraft(rawPrompt, media.length);
+    return media.map((m, i) => ({
+      imageUrl: m.dataUrl,
+      narration: previewDraft.scenes[i % previewDraft.scenes.length]?.narration || `${rawPrompt || "Kisah Sejarah"} — Panel ${i + 1}`,
+      mood: previewDraft.scenes[i % previewDraft.scenes.length]?.mood || inferMoodFromText(rawPrompt),
+    }));
+  }
+
+  return [{
+    imageUrl: media[0]?.dataUrl || null,
+    narration: `${rawPrompt || "Kisah Sejarah"} — geser teks dengan jari Anda.`,
+    mood: inferMoodFromText(rawPrompt),
+  }];
 }
 
 async function autoSplitCollageFile(file) {
@@ -1682,17 +1869,11 @@ function drawSceneFrame(ctx, w, h, template, scene, img, t) {
 }
 
 // =========================================================================
-// QRIS Pro Gate & Hidden WhatsApp Proof Launch
+// Direct Free Download (No Payment / QRIS Gate)
 // =========================================================================
 function requestDownload(targetType, projectOrBatch) {
   if (isAccountDisabled()) {
     showToast("Akses akun Anda sedang dinonaktifkan oleh Admin.");
-    return;
-  }
-  if (!hasProAccess()) {
-    state.pendingDownloadAction = { targetType, payload: projectOrBatch };
-    state.isAdminQrisPreview = false;
-    openQrisModal();
     return;
   }
   executeDownloadAction(targetType, projectOrBatch);
@@ -1729,89 +1910,19 @@ function triggerBrowserDownload(url, filename) {
   a.remove();
 }
 
-function openQrisModal() {
-  const modal = document.getElementById("qrisModal");
-  const cfg = state.appConfig;
-
-  document.getElementById("qrisModalTitle").textContent = cfg.proBannerTitle || DEFAULT_APP_CONFIG.proBannerTitle;
-  document.getElementById("qrisPriceText").textContent = cfg.proPriceLabel || DEFAULT_APP_CONFIG.proPriceLabel;
-  document.getElementById("qrisBenefitsText").textContent = cfg.proBenefitsText || DEFAULT_APP_CONFIG.proBenefitsText;
-  document.getElementById("qrisCardHeading").textContent = cfg.qrisTitle || DEFAULT_APP_CONFIG.qrisTitle;
-
-  const previewTag = document.getElementById("qrisAdminPreviewTag");
-  previewTag.classList.toggle("hidden", !state.isAdminQrisPreview);
-
-  const targetBox = document.getElementById("qrisTargetLabelBox");
-  if (state.pendingDownloadAction && !state.isAdminQrisPreview) {
-    const act = state.pendingDownloadAction;
-    const label = act.targetType === "BATCH"
-      ? `Unduhan terkunci: ${act.payload.length} Video Terpisah`
-      : `Unduhan terkunci: ${act.payload?.title || "Video"}`;
-    targetBox.textContent = label;
-    targetBox.classList.remove("hidden");
-  } else {
-    targetBox.classList.add("hidden");
-  }
-
-  const retryBtn = document.getElementById("qrisRetryDownloadBtn");
-  retryBtn.classList.toggle("hidden", state.isAdminQrisPreview);
-
-  const imgBox = document.getElementById("qrisImageContainer");
-  const imgEl = document.getElementById("qrisModalImage");
-  const emptyNotice = document.getElementById("qrisEmptyNotice");
-  const emptyAdminWrap = document.getElementById("qrisEmptyAdminUploadWrap");
-  if (cfg.qrisImageBase64) {
-    imgEl.src = cfg.qrisImageBase64.startsWith("data:")
-      ? cfg.qrisImageBase64
-      : `data:image/jpeg;base64,${cfg.qrisImageBase64}`;
-    imgBox.classList.remove("hidden");
-    emptyNotice.classList.add("hidden");
-    if (emptyAdminWrap) emptyAdminWrap.classList.add("hidden");
-  } else {
-    imgBox.classList.add("hidden");
-    emptyNotice.classList.remove("hidden");
-    if (emptyAdminWrap) emptyAdminWrap.classList.toggle("hidden", !isSuperAdmin());
-  }
-
-  modal.classList.add("open");
-}
-
-function closeQrisModal() {
-  document.getElementById("qrisModal").classList.remove("open");
-  state.pendingDownloadAction = null;
-  state.isAdminQrisPreview = false;
-}
-
-async function sendPaymentProofToHiddenWhatsApp() {
-  const note = (document.getElementById("qrisProofNoteInput").value || "").trim();
-  if (!note && !state.qrisProofImageFile) {
-    showToast("Isi keterangan bukti transfer atau lampirkan screenshot terlebih dahulu.");
-    return;
-  }
-
-  const targetLabel = state.pendingDownloadAction?.targetType === "BATCH"
-    ? `${state.pendingDownloadAction.payload.length} Video Terpisah`
-    : (state.pendingDownloadAction?.payload?.title || "Aktivasi Pro KisahLayar");
-
-  const lines = [
-    "Halo Admin KisahLayar, berikut bukti pembayaran aktivasi Pro:",
-    state.currentUser?.displayName ? `Nama: ${state.currentUser.displayName}` : "",
-    state.currentUser?.email ? `Email Akun: ${state.currentUser.email}` : "",
-    `File: ${targetLabel}`,
-    note ? `Catatan / Nominal: ${note}` : "",
-    state.qrisProofImageFile ? "(Screenshot bukti pembayaran dilampirkan pada chat WhatsApp ini)" : "",
-    "Mohon aktifkan status Pro akun saya. Terima kasih.",
-  ].filter(Boolean).join("\n");
-
-  const waUrl = `https://wa.me/${WA_PROOF_DEST}?text=${encodeURIComponent(lines)}`;
-  window.open(waUrl, "_blank", "noopener,noreferrer");
-  showToast("Membuka WhatsApp untuk mengirim bukti pembayaran...");
-}
-
 // =========================================================================
 // Rendering UI
 // =========================================================================
+function renderAuthGate() {
+  const signedIn = !!state.currentUser;
+  const gateEl = document.getElementById("authGateScreen");
+  const shellEl = document.getElementById("appShell");
+  if (gateEl) gateEl.classList.toggle("hidden", signedIn);
+  if (shellEl) shellEl.classList.toggle("hidden", !signedIn);
+}
+
 function renderAll() {
+  renderAuthGate();
   renderTopBar();
   renderBanners();
   renderPreviewCanvas();
@@ -1831,7 +1942,7 @@ function renderTopBar() {
   document.getElementById("topAppTitle").textContent = cfg.appTitle || "Studio Video Sejarah";
   const count = Math.max(1, Number(state.targetVideoCount) || 5);
   const modeStr = state.batchOutputMode === "SEPARATE_FIVE" ? `${count} Terpisah` : "Komplit";
-  const defaultSub = `MP4 ${state.aspectRatio}${state.animateImagesAsGif ? " + GIF" : ""} • ${modeStr} • ${state.economyMode ? "Hemat" : "API"}${!hasProAccess() ? " • PRO" : ""}`;
+  const defaultSub = `MP4 ${state.aspectRatio}${state.animateImagesAsGif ? " + GIF" : ""} • ${modeStr} • ${state.economyMode ? "Hemat" : "API"}`;
   document.getElementById("topAppSubtitle").textContent = cfg.appSubtitle || defaultSub;
 
   const genBtn = document.getElementById("topGenerateBtn");
@@ -1857,16 +1968,36 @@ function renderBanners() {
   }
 }
 
+function getOverlayDisplayNarration() {
+  if (state.activeProject?.scenes?.length) {
+    const videoEl = document.getElementById("previewVideoPlayer");
+    const timeMs = Math.max(0, ((videoEl && !Number.isNaN(videoEl.currentTime)) ? videoEl.currentTime : 0) * 1000);
+    const scIdx = Math.max(0, resolveSceneIndexAtTimeMs(state.activeProject, timeMs));
+    return state.activeProject.scenes[scIdx]?.narration || state.activeProject.scenes[0]?.narration || "";
+  }
+  const slides = resolvePreviewSlides();
+  const idx = Math.min(Math.max(0, state.previewPanelIdx), Math.max(0, slides.length - 1));
+  return slides[idx]?.narration || `${state.promptInput || "Kisah Sejarah"} — geser teks dengan jari Anda.`;
+}
+
 function renderPreviewCanvas() {
   const stage = document.getElementById("previewStage");
   const canvas = document.getElementById("previewCanvas");
   const videoEl = document.getElementById("previewVideoPlayer");
   const gifPill = document.getElementById("previewGifBadge");
   const captionEl = document.getElementById("captionOverlay");
+  const pagerEl = document.getElementById("previewPanelPager");
+  const pagerIndEl = document.getElementById("previewPanelIndicator");
+  const prevBtn = document.getElementById("previewPrevPanelBtn");
+  const nextBtn = document.getElementById("previewNextPanelBtn");
 
   stage.classList.toggle("portrait", state.aspectRatio === "9:16");
   const template = TEMPLATES.find((t) => t.id === state.selectedTemplateId) || TEMPLATES[0];
   document.getElementById("previewMetaLabel").textContent = `${template.title} • ${state.aspectRatio}`;
+
+  const slides = resolvePreviewSlides();
+  if (state.previewPanelIdx >= slides.length) state.previewPanelIdx = Math.max(0, slides.length - 1);
+  if (state.previewPanelIdx < 0) state.previewPanelIdx = 0;
 
   if (state.activeProject && state.activeProject.videoUrl) {
     canvas.classList.add("hidden");
@@ -1877,6 +2008,7 @@ function renderPreviewCanvas() {
       stopAllNarrationPlayback();
       videoEl.src = state.activeProject.videoUrl;
     }
+    if (pagerEl) pagerEl.classList.add("hidden");
   } else {
     videoEl.classList.add("hidden");
     canvas.classList.remove("hidden");
@@ -1887,20 +2019,31 @@ function renderPreviewCanvas() {
       canvas.height = h;
     }
     const ctx = canvas.getContext("2d");
-    const mood = inferMoodFromText(state.promptInput);
-    const firstImgUrl = state.importedMedia[0]?.dataUrl;
-    if (firstImgUrl) {
-      loadImage(firstImgUrl).then((img) => {
-        drawSceneFrame(ctx, w, h, template, { mood, narration: "" }, img, 0.3);
+    const slide = slides[state.previewPanelIdx] || { imageUrl: null, narration: "", mood: "CALM" };
+    const seq = ++previewDrawSeq;
+    if (slide.imageUrl) {
+      loadImage(slide.imageUrl).then((img) => {
+        if (seq !== previewDrawSeq) return;
+        drawSceneFrame(ctx, w, h, template, { mood: slide.mood, narration: "" }, img, 0.3);
       }).catch(() => {});
     } else {
-      drawSceneFrame(ctx, w, h, template, { mood, narration: "" }, null, 0.35);
+      drawSceneFrame(ctx, w, h, template, { mood: slide.mood, narration: "" }, null, 0.35);
     }
     gifPill.classList.toggle("hidden", !state.animateImagesAsGif);
-    gifPill.textContent = `Versi GIF: ${moodBadgeText(mood)}`;
+    gifPill.textContent = `Versi GIF: ${moodBadgeText(slide.mood)}`;
+
+    if (pagerEl) {
+      const showPager = slides.length >= 2;
+      pagerEl.classList.toggle("hidden", !showPager);
+      if (showPager && pagerIndEl) {
+        pagerIndEl.textContent = `Panel ${state.previewPanelIdx + 1} / ${slides.length}`;
+        if (prevBtn) prevBtn.disabled = state.previewPanelIdx <= 0;
+        if (nextBtn) nextBtn.disabled = state.previewPanelIdx >= slides.length - 1;
+      }
+    }
   }
 
-  // Update interactive draggable caption overlay (visible when idle or editing text)
+  // Update interactive draggable caption overlay (shows only the active panel's narration)
   const showOverlay = !state.activeProject || state.activeQuickTool === "TEXT";
   captionEl.classList.toggle("hidden", !showOverlay);
   captionEl.classList.toggle("editing", state.activeQuickTool === "TEXT");
@@ -1917,7 +2060,7 @@ function renderPreviewCanvas() {
       ? "Georgia, serif"
       : "system-ui, sans-serif";
 
-  let sample = state.scriptDraft?.scenes?.[0]?.narration || `${state.promptInput || "Kisah Sejarah"} — geser teks dengan jari Anda.`;
+  let sample = getOverlayDisplayNarration();
   if (state.captionTextShape === "UPPERCASE") sample = sample.toUpperCase();
   captionEl.textContent = sample;
 }
@@ -2185,6 +2328,12 @@ function renderQuickPanel() {
         state.importedMedia.push(...tiles);
       }
       e.target.value = "";
+      if (state.importedMedia.length >= 2 && (state.parsedPromptParts || []).length < 2) {
+        state.targetVideoCount = state.importedMedia.length;
+        state.scriptDraft = null;
+      }
+      state.activeProject = null;
+      state.previewPanelIdx = 0;
       if (splitCollageCount > 1) {
         showToast(`Kolase berhasil dipotong menjadi ${splitCollageCount} panel! Total ${state.importedMedia.length} gambar siap.`);
       } else {
@@ -2200,6 +2349,7 @@ function renderQuickPanel() {
       div.innerHTML = `<img src="${m.dataUrl}" alt="${m.name}" /><button class="media-thumb-remove" type="button">✕</button>`;
       div.querySelector("button").onclick = () => {
         state.importedMedia = state.importedMedia.filter((x) => x.id !== m.id);
+        state.previewPanelIdx = Math.min(state.previewPanelIdx, Math.max(0, state.importedMedia.length - 1));
         renderAll();
       };
       grid.appendChild(div);
@@ -2318,17 +2468,14 @@ function renderCreditSummaries() {
 
   const proBadge = document.getElementById("studioProBadge");
   if (isSuperAdmin()) {
-    proBadge.textContent = "ADMIN PRO";
+    proBadge.textContent = "ADMIN";
     proBadge.className = "status-pill pro";
   } else if (isAccountDisabled()) {
     proBadge.textContent = "NONAKTIF";
     proBadge.className = "status-pill disabled";
-  } else if (hasProAccess()) {
-    proBadge.textContent = "PRO AKTIF";
-    proBadge.className = "status-pill pro";
   } else {
-    proBadge.textContent = "PRO TERKUNCI";
-    proBadge.className = "status-pill locked";
+    proBadge.textContent = "GRATIS";
+    proBadge.className = "status-pill pro";
   }
 }
 
@@ -2381,23 +2528,20 @@ function renderGalleryTab() {
 function renderSettingsAccountAndAdmin() {
   const user = state.currentUser;
   document.getElementById("accountDisplayName").textContent = user?.displayName || "Belum Masuk Google";
-  document.getElementById("accountEmailText").textContent = user?.email || "Masuk akun Google untuk aktivasi Pro & kelola Admin.";
+  document.getElementById("accountEmailText").textContent = user?.email || "Masuk dengan akun Google untuk sinkronisasi akun & kelola Admin.";
   document.getElementById("googleSignInBtn").classList.toggle("hidden", !!user);
   document.getElementById("googleSignOutBtn").classList.toggle("hidden", !user);
 
   const badge = document.getElementById("accountProStatusBadge");
   if (isSuperAdmin()) {
-    badge.textContent = "ADMIN PRO";
+    badge.textContent = "ADMIN";
     badge.className = "status-pill pro";
   } else if (isAccountDisabled()) {
     badge.textContent = "NONAKTIF";
     badge.className = "status-pill disabled";
-  } else if (hasProAccess()) {
-    badge.textContent = "PRO AKTIF";
-    badge.className = "status-pill pro";
   } else {
-    badge.textContent = "PRO TERKUNCI";
-    badge.className = "status-pill locked";
+    badge.textContent = "GRATIS";
+    badge.className = "status-pill pro";
   }
 
   // Admin Panel strictly visible ONLY for the 2 verified super-admin emails
@@ -2407,25 +2551,10 @@ function renderSettingsAccountAndAdmin() {
   } else {
     adminCard.classList.remove("hidden");
     const cfg = state.appConfig;
-    document.getElementById("adminIdentityLabel").textContent = `Admin terverifikasi (${user.email}) — bebas kunci Pro & bisa mengedit/menghapus apa saja serta ON/OFF anggota.`;
-    document.getElementById("adminProGateSwitch").checked = cfg.proGateEnabled !== false;
+    document.getElementById("adminIdentityLabel").textContent = `Admin terverifikasi (${user.email}) — bebas mengedit/menghapus konten serta ON/OFF anggota.`;
     document.getElementById("adminAppTitleInput").value = cfg.appTitle || "";
     document.getElementById("adminAppSubtitleInput").value = cfg.appSubtitle || "";
     document.getElementById("adminAnnouncementInput").value = cfg.announcementText || "";
-    document.getElementById("adminProBannerTitleInput").value = cfg.proBannerTitle || "";
-    document.getElementById("adminProPriceInput").value = cfg.proPriceLabel || "";
-    document.getElementById("adminProBenefitsInput").value = cfg.proBenefitsText || "";
-    document.getElementById("adminQrisTitleInput").value = cfg.qrisTitle || "";
-
-    const qrisWrap = document.getElementById("adminQrisThumbWrap");
-    if (cfg.qrisImageBase64) {
-      document.getElementById("adminQrisThumb").src = cfg.qrisImageBase64.startsWith("data:")
-        ? cfg.qrisImageBase64
-        : `data:image/jpeg;base64,${cfg.qrisImageBase64}`;
-      qrisWrap.classList.remove("hidden");
-    } else {
-      qrisWrap.classList.add("hidden");
-    }
 
     renderAdminPresetsEditable();
     renderAdminTemplatesAndToolsToggles();
@@ -2508,12 +2637,12 @@ function renderAdminMembersList() {
           <div class="muted">${m.email}${m.note ? ` • ${m.note}` : ""}</div>
         </div>
         ${protectedAdmin
-          ? `<span class="status-pill pro">ADMIN PRO</span>`
+          ? `<span class="status-pill pro">ADMIN</span>`
           : `<button class="btn btn-danger del-member-btn" style="min-height:30px;padding:4px 8px;">🗑</button>`}
       </div>
       ${protectedAdmin ? "" : `
         <div class="toggle-row">
-          <label class="muted">Pro: ${m.proActive ? "ON" : "OFF"} <input type="checkbox" class="switch pro-sw" ${m.proActive ? "checked" : ""} /></label>
+          <span class="muted">Akses Anggota</span>
           <label class="muted">Akun: ${m.accountEnabled !== false ? "ON" : "OFF"} <input type="checkbox" class="switch en-sw" ${m.accountEnabled !== false ? "checked" : ""} /></label>
         </div>
       `}
@@ -2523,11 +2652,6 @@ function renderAdminMembersList() {
         if (!db) return;
         await deleteDoc(doc(db, "members", m.id));
         showToast(`Anggota ${m.email} dihapus.`);
-      };
-      div.querySelector(".pro-sw").onchange = async (e) => {
-        if (!db) return;
-        await updateDoc(doc(db, "members", m.id), { proActive: e.target.checked, updatedAt: serverTimestamp() });
-        showToast(`Pro ${m.email}: ${e.target.checked ? "AKTIF" : "NONAKTIF"}`);
       };
       div.querySelector(".en-sw").onchange = async (e) => {
         if (!db) return;
@@ -2660,15 +2784,15 @@ async function saveAdminConfigToFirestore(overridePartial = {}) {
     return;
   }
   const payload = {
-    proGateEnabled: document.getElementById("adminProGateSwitch").checked,
+    proGateEnabled: false,
     appTitle: (document.getElementById("adminAppTitleInput").value || "Studio Video Sejarah").trim().slice(0, 80),
     appSubtitle: (document.getElementById("adminAppSubtitleInput").value || "").trim().slice(0, 160),
     announcementText: (document.getElementById("adminAnnouncementInput").value || "").trim().slice(0, 300),
-    proBannerTitle: (document.getElementById("adminProBannerTitleInput").value || "Akses Pro KisahLayar").trim().slice(0, 80),
-    proPriceLabel: (document.getElementById("adminProPriceInput").value || "Aktivasi Pro untuk Mengunduh Video & GIF").trim().slice(0, 120),
-    proBenefitsText: (document.getElementById("adminProBenefitsInput").value || "").trim().slice(0, 300),
-    qrisTitle: (document.getElementById("adminQrisTitleInput").value || "Scan QRIS untuk Aktivasi Pro").trim().slice(0, 100),
-    qrisImageBase64: state.appConfig.qrisImageBase64 || "",
+    proBannerTitle: (state.appConfig.proBannerTitle || DEFAULT_APP_CONFIG.proBannerTitle).slice(0, 80),
+    proPriceLabel: (state.appConfig.proPriceLabel || DEFAULT_APP_CONFIG.proPriceLabel).slice(0, 120),
+    proBenefitsText: (state.appConfig.proBenefitsText || DEFAULT_APP_CONFIG.proBenefitsText).slice(0, 300),
+    qrisTitle: (state.appConfig.qrisTitle || DEFAULT_APP_CONFIG.qrisTitle).slice(0, 100),
+    qrisImageBase64: "",
     promptSuggestions: state.adminEditablePresets.slice(0, 30),
     disabledTemplateIds: state.adminDisabledTemplates.slice(0, 10),
     disabledQuickTools: state.adminDisabledQuickTools.slice(0, 15),
@@ -2777,6 +2901,8 @@ function bindEvents() {
   document.getElementById("assistScriptBtn").onclick = () => {
     const prompt = document.getElementById("promptInput").value.trim() || "Malin Kundang";
     state.promptInput = prompt;
+    state.activeProject = null;
+    state.previewPanelIdx = 0;
     syncMultiPromptFromInput(prompt);
     state.scriptDraft = buildStoryDraft(prompt, state.targetVideoCount);
     renderScriptDraft();
@@ -2814,15 +2940,58 @@ function bindEvents() {
   };
 
   document.getElementById("narrationInput").oninput = (e) => {
-    if (state.scriptDraft) state.scriptDraft.fullNarration = e.target.value;
+    if (!state.scriptDraft) return;
+    const val = e.target.value;
+    state.scriptDraft.fullNarration = val;
+    const count = Math.max(1, state.scriptDraft.scenes?.length || 1);
+    if (val.trim() && count >= 2) {
+      const splitChunks = splitNarrationToCount(val, count);
+      state.scriptDraft.scenes.forEach((sc, idx) => {
+        sc.narration = splitChunks[idx] || sc.narration;
+      });
+      renderPreviewCanvas();
+      const list = document.getElementById("sceneListPreview");
+      if (list) {
+        list.querySelectorAll(".list-item .muted").forEach((el, idx) => {
+          if (state.scriptDraft.scenes[idx]) el.textContent = state.scriptDraft.scenes[idx].narration;
+        });
+      }
+    } else {
+      renderPreviewCanvas();
+    }
   };
+
+  const prevPanelBtn = document.getElementById("previewPrevPanelBtn");
+  const nextPanelBtn = document.getElementById("previewNextPanelBtn");
+  if (prevPanelBtn) {
+    prevPanelBtn.onclick = () => {
+      if (state.previewPanelIdx > 0) {
+        state.previewPanelIdx--;
+        renderPreviewCanvas();
+      }
+    };
+  }
+  if (nextPanelBtn) {
+    nextPanelBtn.onclick = () => {
+      const total = resolvePreviewSlides().length;
+      if (state.previewPanelIdx < total - 1) {
+        state.previewPanelIdx++;
+        renderPreviewCanvas();
+      }
+    };
+  }
 
   document.getElementById("downloadVideoBtn").onclick = () => requestDownload("MP4", state.activeProject);
   document.getElementById("downloadGifBtn").onclick = () => requestDownload("GIF", state.activeProject);
   document.getElementById("downloadAllBatchBtn").onclick = () => requestDownload("BATCH", state.batchProjects);
 
   document.getElementById("studioGoSettingsBtn").onclick = () => switchTab("settings");
-  document.getElementById("galleryNewVideoBtn").onclick = () => switchTab("video");
+  document.getElementById("galleryNewVideoBtn").onclick = () => {
+    state.activeProject = null;
+    state.previewPanelIdx = 0;
+    renderAll();
+    switchTab("video");
+  };
   document.getElementById("studioCheckCreditsBtn").onclick = () => {
     renderCreditSummaries();
     showToast("Saldo kredit gabungan diperbarui.");
@@ -2866,67 +3035,12 @@ function bindEvents() {
     showToast(`${lines.length} kunci ditambahkan & kredit otomatis digabung.`);
   };
 
+  const gateSignInBtn = document.getElementById("gateGoogleSignInBtn");
+  if (gateSignInBtn) gateSignInBtn.onclick = handleGoogleSignIn;
   document.getElementById("googleSignInBtn").onclick = handleGoogleSignIn;
   document.getElementById("googleSignOutBtn").onclick = handleGoogleSignOut;
 
-  // QRIS Popup Events
-  document.getElementById("qrisCloseBtn").onclick = closeQrisModal;
-  document.getElementById("qrisModal").onclick = (e) => {
-    if (e.target.id === "qrisModal") closeQrisModal();
-  };
-  document.getElementById("qrisProofFileInput").onchange = async (e) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
-    state.qrisProofImageFile = f;
-    document.getElementById("qrisProofImageThumb").src = await readFileAsDataUrl(f);
-    document.getElementById("qrisProofImagePreviewRow").classList.remove("hidden");
-  };
-  document.getElementById("qrisRemoveProofImgBtn").onclick = () => {
-    state.qrisProofImageFile = null;
-    document.getElementById("qrisProofImagePreviewRow").classList.add("hidden");
-  };
-  document.getElementById("qrisSendProofBtn").onclick = sendPaymentProofToHiddenWhatsApp;
-  document.getElementById("qrisRetryDownloadBtn").onclick = () => {
-    if (!hasProAccess()) {
-      showToast("Status Pro belum aktif. Kirim bukti pembayaran terlebih dahulu lalu tunggu konfirmasi admin.");
-      return;
-    }
-    const act = state.pendingDownloadAction;
-    closeQrisModal();
-    if (act) executeDownloadAction(act.targetType, act.payload);
-  };
-
   // Admin Panel Events
-  document.getElementById("adminProGateSwitch").onchange = (e) => {
-    saveAdminConfigToFirestore({ proGateEnabled: e.target.checked });
-  };
-  document.getElementById("adminPreviewQrisBtn").onclick = () => {
-    state.pendingDownloadAction = null;
-    state.isAdminQrisPreview = true;
-    openQrisModal();
-  };
-  document.getElementById("adminQrisUploadInput").onchange = async (e) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
-    const rawUrl = await readFileAsDataUrl(f);
-    const img = await loadImage(rawUrl);
-    const maxDim = 480;
-    const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-    const c = document.createElement("canvas");
-    c.width = Math.round(img.width * scale);
-    c.height = Math.round(img.height * scale);
-    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-    const compactDataUrl = c.toDataURL("image/jpeg", 0.8);
-    const rawBase64 = compactDataUrl.split(",")[1] || "";
-    state.appConfig.qrisImageBase64 = rawBase64;
-    await saveAdminConfigToFirestore({ qrisImageBase64: rawBase64 });
-    renderSettingsAccountAndAdmin();
-  };
-  document.getElementById("adminClearQrisBtn").onclick = async () => {
-    state.appConfig.qrisImageBase64 = "";
-    await saveAdminConfigToFirestore({ qrisImageBase64: "" });
-    renderSettingsAccountAndAdmin();
-  };
   document.getElementById("adminAddPresetBtn").onclick = () => {
     const val = (document.getElementById("adminNewPresetInput").value || "").trim();
     if (val && !state.adminEditablePresets.includes(val)) {
@@ -2950,14 +3064,13 @@ function bindEvents() {
     }
     const name = (document.getElementById("adminMemberNameInput").value || email.split("@")[0]).trim();
     const note = (document.getElementById("adminMemberNoteInput").value || "").trim();
-    const proActive = document.getElementById("adminMemberProInput").checked;
     const accountEnabled = document.getElementById("adminMemberEnabledInput").checked;
     const docId = "invite_" + email.replace(/[^a-z0-9]/g, "_").slice(0, 80);
     await setDoc(doc(db, "members", docId), {
       userId: "",
       email,
       displayName: name,
-      proActive: isSuperAdminEmail(email) ? true : proActive,
+      proActive: isSuperAdminEmail(email),
       accountEnabled: isSuperAdminEmail(email) ? true : accountEnabled,
       note,
       createdAt: serverTimestamp(),
@@ -2969,46 +3082,33 @@ function bindEvents() {
     showToast(`Anggota ${email} disimpan.`);
   };
 
-  // Inline QRIS upload directly from the popup for Super Admin
-  const inlineQrisInput = document.getElementById("qrisInlineAdminUploadInput");
-  if (inlineQrisInput) {
-    inlineQrisInput.onchange = async (e) => {
-      const f = e.target.files?.[0];
-      if (!f) return;
-      const rawUrl = await readFileAsDataUrl(f);
-      const img = await loadImage(rawUrl);
-      const maxDim = 480;
-      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-      const c = document.createElement("canvas");
-      c.width = Math.round(img.width * scale);
-      c.height = Math.round(img.height * scale);
-      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-      const compactDataUrl = c.toDataURL("image/jpeg", 0.8);
-      const rawBase64 = compactDataUrl.split(",")[1] || "";
-      state.appConfig.qrisImageBase64 = rawBase64;
-      saveLocal("kl_cached_app_config", state.appConfig);
-      await saveAdminConfigToFirestore({ qrisImageBase64: rawBase64 });
-      openQrisModal();
-      renderSettingsAccountAndAdmin();
-    };
-  }
-
-  // Video player synchronized narration speech & replay button
+  // Video player synchronized narration speech, caption overlay, & replay button
   const previewVideoEl = document.getElementById("previewVideoPlayer");
   if (previewVideoEl) {
+    const syncOverlayText = () => {
+      const captionEl = document.getElementById("captionOverlay");
+      if (captionEl && state.activeProject?.scenes?.length) {
+        let txt = getOverlayDisplayNarration();
+        if (state.captionTextShape === "UPPERCASE") txt = txt.toUpperCase();
+        captionEl.textContent = txt;
+      }
+    };
     previewVideoEl.addEventListener("play", () => {
       previewVideoEl.muted = false;
       previewVideoEl.volume = 1.0;
       lastSpokenSceneIndex = -1;
       syncNarrationDuringVideoPlay(previewVideoEl);
+      syncOverlayText();
     });
     previewVideoEl.addEventListener("timeupdate", () => {
+      syncOverlayText();
       if (!previewVideoEl.paused && !previewVideoEl.ended) {
         syncNarrationDuringVideoPlay(previewVideoEl);
       }
     });
     previewVideoEl.addEventListener("seeked", () => {
       lastSpokenSceneIndex = -1;
+      syncOverlayText();
       if (!previewVideoEl.paused) {
         syncNarrationDuringVideoPlay(previewVideoEl);
       }

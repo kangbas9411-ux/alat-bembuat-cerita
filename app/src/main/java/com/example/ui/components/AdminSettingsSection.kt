@@ -1,15 +1,6 @@
 package com.example.ui.components
 
-import android.graphics.BitmapFactory
-import android.net.Uri
-import android.util.Base64
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -27,10 +18,7 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Upload
-import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -39,7 +27,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -55,10 +42,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,25 +60,16 @@ fun AdminSettingsSection(
     members: List<MemberAccessRecord>,
     projects: List<VideoProject>,
     onSaveAppConfig: (AppStudioConfig) -> Unit,
-    onUploadQrisImage: (Uri) -> Unit,
-    onClearQrisImage: () -> Unit,
-    onPreviewQrisPopup: () -> Unit,
-    onAddOrUpdateMember: (email: String, displayName: String, proActive: Boolean, accountEnabled: Boolean, note: String) -> Unit,
-    onToggleMemberPro: (MemberAccessRecord) -> Unit,
+    onAddOrUpdateMember: (email: String, displayName: String, accountEnabled: Boolean, note: String) -> Unit,
     onToggleMemberEnabled: (MemberAccessRecord) -> Unit,
     onDeleteMember: (MemberAccessRecord) -> Unit,
     onDeleteVideoProject: (VideoProject) -> Unit,
     onResetAppConfig: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var proGateEnabled by remember { mutableStateOf(appConfig.proGateEnabled) }
     var appTitle by remember { mutableStateOf(appConfig.appTitle) }
     var appSubtitle by remember { mutableStateOf(appConfig.appSubtitle) }
     var announcementText by remember { mutableStateOf(appConfig.announcementText) }
-    var proBannerTitle by remember { mutableStateOf(appConfig.proBannerTitle) }
-    var proPriceLabel by remember { mutableStateOf(appConfig.proPriceLabel) }
-    var proBenefitsText by remember { mutableStateOf(appConfig.proBenefitsText) }
-    var qrisTitle by remember { mutableStateOf(appConfig.qrisTitle) }
     val editablePrompts = remember { mutableStateListOf<String>() }
     val disabledTemplates = remember { mutableStateListOf<String>() }
     val disabledQuickTools = remember { mutableStateListOf<String>() }
@@ -105,39 +79,18 @@ fun AdminSettingsSection(
     var memberEmailInput by remember { mutableStateOf("") }
     var memberNameInput by remember { mutableStateOf("") }
     var memberNoteInput by remember { mutableStateOf("") }
-    var memberProInput by remember { mutableStateOf(true) }
     var memberEnabledInput by remember { mutableStateOf(true) }
 
     LaunchedEffect(appConfig) {
-        proGateEnabled = appConfig.proGateEnabled
         appTitle = appConfig.appTitle
         appSubtitle = appConfig.appSubtitle
         announcementText = appConfig.announcementText
-        proBannerTitle = appConfig.proBannerTitle
-        proPriceLabel = appConfig.proPriceLabel
-        proBenefitsText = appConfig.proBenefitsText
-        qrisTitle = appConfig.qrisTitle
         editablePrompts.clear()
         editablePrompts.addAll(appConfig.promptSuggestions)
         disabledTemplates.clear()
         disabledTemplates.addAll(appConfig.disabledTemplateIds)
         disabledQuickTools.clear()
         disabledQuickTools.addAll(appConfig.disabledQuickTools)
-    }
-
-    val qrisPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-        onResult = { uri ->
-            if (uri != null) onUploadQrisImage(uri)
-        }
-    )
-
-    val qrisBitmap = remember(appConfig.qrisImageBase64) {
-        if (appConfig.qrisImageBase64.isBlank()) null
-        else runCatching {
-            val bytes = Base64.decode(appConfig.qrisImageBase64, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-        }.getOrNull()
     }
 
     Card(
@@ -171,142 +124,14 @@ fun AdminSettingsSection(
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = "Akses penuh untuk $adminEmail — bebas kunci Pro & bisa mengedit/menghapus konten aplikasi serta ON/OFF anggota.",
+                        text = "Akses penuh untuk $adminEmail — kelola anggota ON/OFF serta edit atau hapus konten aplikasi (mode gratis sementara aktif).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
 
-            // 1. Mode Pro & Pratinjau QRIS
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Mode Pro (Popup QRIS saat Unduh)",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = "Jika aktif, pengguna selain 2 email admin & anggota Pro harus scan QRIS & kirim bukti bayar sebelum mengunduh hasil.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = proGateEnabled,
-                            onCheckedChange = {
-                                proGateEnabled = it
-                                onSaveAppConfig(appConfig.copy(proGateEnabled = it))
-                            },
-                            modifier = Modifier.testTag("admin_pro_gate_switch"),
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        if (qrisBitmap != null) {
-                            Image(
-                                bitmap = qrisBitmap,
-                                contentDescription = "Pratinjau QRIS Admin",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(64.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color.White),
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(64.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.QrCode2,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(32.dp),
-                                )
-                            }
-                        }
-
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = if (qrisBitmap != null) "Gambar QRIS Aktif" else "Belum Ada Gambar QRIS",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                FilledTonalButton(
-                                    onClick = {
-                                        qrisPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("admin_upload_qris_button"),
-                                ) {
-                                    Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = if (qrisBitmap != null) "Ganti QRIS" else "Unggah QRIS",
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                if (qrisBitmap != null) {
-                                    IconButton(
-                                        onClick = onClearQrisImage,
-                                        modifier = Modifier.minimumInteractiveComponentSize(),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.DeleteOutline,
-                                            contentDescription = "Hapus gambar QRIS",
-                                            tint = MaterialTheme.colorScheme.error,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = onPreviewQrisPopup,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin_preview_qris_button"),
-                    ) {
-                        Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Lihat Pratinjau Popup QRIS & Bukti Pembayaran")
-                    }
-                }
-            }
-
-            // 2. Kontrol Anggota ON / OFF & Status Pro
+            // 1. Kontrol Anggota ON / OFF
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 shape = RoundedCornerShape(14.dp),
@@ -327,7 +152,7 @@ fun AdminSettingsSection(
                             modifier = Modifier.size(20.dp),
                         )
                         Text(
-                            text = "Kelola Anggota (ON / OFF & Pro)",
+                            text = "Kelola Anggota (ON / OFF Akun)",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                         )
@@ -367,23 +192,14 @@ fun AdminSettingsSection(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Aktifkan Pro", style = MaterialTheme.typography.labelMedium)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Switch(checked = memberProInput, onCheckedChange = { memberProInput = it })
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Akun ON", style = MaterialTheme.typography.labelMedium)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Switch(checked = memberEnabledInput, onCheckedChange = { memberEnabledInput = it })
-                        }
+                        Text("Status Akun Aktif (ON)", style = MaterialTheme.typography.labelMedium)
+                        Switch(checked = memberEnabledInput, onCheckedChange = { memberEnabledInput = it })
                     }
                     Button(
                         onClick = {
                             onAddOrUpdateMember(
                                 memberEmailInput,
                                 memberNameInput,
-                                memberProInput,
                                 memberEnabledInput,
                                 memberNoteInput,
                             )
@@ -465,7 +281,7 @@ fun AdminSettingsSection(
                                                     color = MaterialTheme.colorScheme.primary,
                                                 ) {
                                                     Text(
-                                                        text = "ADMIN PRO",
+                                                        text = "ADMIN",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.onPrimary,
                                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -491,30 +307,15 @@ fun AdminSettingsSection(
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Text(
-                                                        text = if (member.proActive) "Pro: ON" else "Pro: OFF",
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        color = if (member.proActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    )
-                                                    Spacer(modifier = Modifier.width(6.dp))
-                                                    Switch(
-                                                        checked = member.proActive,
-                                                        onCheckedChange = { onToggleMemberPro(member) },
-                                                    )
-                                                }
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Text(
-                                                        text = if (member.accountEnabled) "Akun: ON" else "Akun: OFF",
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        color = if (member.accountEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                                                    )
-                                                    Spacer(modifier = Modifier.width(6.dp))
-                                                    Switch(
-                                                        checked = member.accountEnabled,
-                                                        onCheckedChange = { onToggleMemberEnabled(member) },
-                                                    )
-                                                }
+                                                Text(
+                                                    text = if (member.accountEnabled) "Akun: ON" else "Akun: OFF",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = if (member.accountEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                                )
+                                                Switch(
+                                                    checked = member.accountEnabled,
+                                                    onCheckedChange = { onToggleMemberEnabled(member) },
+                                                )
                                             }
                                         }
                                     }
@@ -571,34 +372,6 @@ fun AdminSettingsSection(
                         onValueChange = { announcementText = it },
                         label = { Text("Banner Pengumuman di Studio (kosong = sembunyikan)") },
                         maxLines = 3,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = proBannerTitle,
-                        onValueChange = { proBannerTitle = it },
-                        label = { Text("Judul Popup Pro") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = proPriceLabel,
-                        onValueChange = { proPriceLabel = it },
-                        label = { Text("Teks Harga / Paket Pro") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = proBenefitsText,
-                        onValueChange = { proBenefitsText = it },
-                        label = { Text("Deskripsi Keuntungan Pro") },
-                        maxLines = 3,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = qrisTitle,
-                        onValueChange = { qrisTitle = it },
-                        label = { Text("Judul Kartu QRIS") },
-                        singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
 
@@ -768,14 +541,11 @@ fun AdminSettingsSection(
                         onClick = {
                             onSaveAppConfig(
                                 appConfig.copy(
-                                    proGateEnabled = proGateEnabled,
+                                    proGateEnabled = false,
                                     appTitle = appTitle.trim().ifBlank { "Studio Video Sejarah" },
                                     appSubtitle = appSubtitle.trim(),
                                     announcementText = announcementText.trim(),
-                                    proBannerTitle = proBannerTitle.trim().ifBlank { "Akses Pro KisahLayar" },
-                                    proPriceLabel = proPriceLabel.trim().ifBlank { "Aktivasi Pro untuk Mengunduh Video & GIF" },
-                                    proBenefitsText = proBenefitsText.trim(),
-                                    qrisTitle = qrisTitle.trim().ifBlank { "Scan QRIS untuk Aktivasi Pro" },
+                                    qrisImageBase64 = "",
                                     promptSuggestions = editablePrompts.toList(),
                                     disabledTemplateIds = disabledTemplates.toList(),
                                     disabledQuickTools = disabledQuickTools.toList(),
