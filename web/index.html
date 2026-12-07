@@ -87,7 +87,7 @@
             <span class="section-label">✨ Prompt Cerita &amp; Naskah</span>
           </div>
 
-          <textarea id="promptInput" rows="2" placeholder="Tulis tema atau alur sejarah (mis. Malin Kundang, Sumpah Palapa)...">Malin Kundang</textarea>
+          <textarea id="promptInput" rows="3" placeholder="Tempel 1 tema atau banyak prompt sekaligus (Prompt 1, 2, 3...) untuk dipotong otomatis...">Malin Kundang</textarea>
 
           <div class="row-gap">
             <button class="btn btn-emerald flex-1" style="min-height:36px;padding:6px 10px;font-size:11px;" id="assistScriptBtn" type="button">
@@ -96,6 +96,20 @@
             <button class="btn btn-primary flex-1" style="min-height:36px;padding:6px 10px;font-size:11px;" id="promptCardSendGeminiBtn" type="button">
               🖼 Kirim Kolase ke Gemini
             </button>
+          </div>
+
+          <div id="multiPromptDetectedBox" class="hidden" style="padding:10px;border-radius:12px;background:rgba(47,211,131,0.09);border:1px solid rgba(47,211,131,0.3);">
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <div class="card-row-between">
+                <div>
+                  <div class="section-label" id="multiPromptDetectedTitle" style="color:var(--emerald);font-size:11.5px;"></div>
+                  <div class="muted" id="multiPromptDetectedSubtitle" style="font-size:10px;"></div>
+                </div>
+                <button class="btn btn-soft hidden" id="selectAllMultiPromptBtn" type="button" style="min-height:28px;padding:4px 8px;font-size:10px;">✓ Pilih Semua</button>
+              </div>
+              <div class="chips-scroll" id="multiPromptChipsRow"></div>
+              <div id="multiPromptPreviewList" style="display:flex;flex-direction:column;gap:4px;"></div>
+            </div>
           </div>
 
           <div class="chips-scroll" id="promptPresetsRow"></div>

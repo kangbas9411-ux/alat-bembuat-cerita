@@ -145,6 +145,8 @@ const state = {
   captionPosY: 0.84,
   autoSplitCollage: true,
   importedMedia: [], // { id, name, dataUrl, moodHint }
+  parsedPromptParts: [], // { index, text, mood, isSelected }
+  lastParsedPromptRaw: "",
   scriptDraft: null,
   isGenerating: false,
   economyMode: true,
@@ -402,11 +404,319 @@ async function handleGoogleSignOut() {
 }
 
 // =========================================================================
-// Smart Story Builder & Collage Auto-Splitter
+// Smart Multi-Prompt Auto-Splitter, Story Builder & Collage Auto-Splitter
 // =========================================================================
+function cleanPromptHeadline(text, index) {
+  const cleaned = String(text || "")
+    .replace(/^[#*\s"']+/, "")
+    .replace(/[*]+$/, "")
+    .trim();
+  if (!cleaned) return `Adegan ${index + 1}`;
+  const beforeSep = cleaned.split(/[:.\n—–]/)[0].trim();
+  const base = beforeSep.length >= 6 && beforeSep.length <= 44 ? beforeSep : cleaned;
+  const words = base.split(/\s+/).filter(Boolean).slice(0, 5).join(" ");
+  return (words || `Adegan ${index + 1}`).slice(0, 40);
+}
+
+function finalizeParsedSegmentsJs(rawChunks) {
+  return rawChunks
+    .map((c) => String(c || "").replace(/^\*{1,2}|\*{1,2}$/g, "").replace(/\s+/g, " ").trim())
+    .filter((c) => c.length >= 6)
+    .map((text, idx) => ({
+      index: idx,
+      text,
+      mood: typeof inferMoodFromText === "function" ? inferMoodFromText(text) : "CALM",
+      isSelected: true,
+    }));
+}
+
+function parseMultiPromptSegments(rawInput) {
+  const normalized = String(rawInput || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+  if (!normalized) return [];
+
+  const lines = normalized.split("\n");
+  const labeledLineRe = /^\s*(?:[#*•>\-\s]*)?(?:\*{1,2})?(?:prompt|bagian|adegan|panel|scene|part|episode|video|segmen|clip)\s*#?\s*\d+\b(?:\s*\*{1,2})?(?:\s*[:.)\-–—]\s*|\s*$)?(.*)$/i;
+  const inlineLabeledRe = /(?:^|\s)(?:\*{1,2})?(?:prompt|bagian|adegan|panel|scene|part|episode|video|segmen|clip)\s*#?\s*\d+(?:\s*\*{1,2})?\s*[:)\-–—]\s*/gi;
+  const numberedLineRe = /^\s*(?:[#*•>\-\s]*)?(?:\*{1,2})?(\d{1,2})(?:\*{1,2})?\s*[.):\-–—]\s*(?:\*{1,2})?(.+)$/;
+  const inlineNumberedRe = /(?:^|\s)(?:\*{1,2})?(\d{1,2})\.\s+(?=[A-Za-z0-9"'(*])/g;
+  const dividerLineRe = /^\s*([-=*_])\1{2,}\s*$/;
+  const bulletLineRe = /^\s*(?:[-*•])\s+(.+)$/;
+
+  // 1A. Labeled multi-line headers (e.g. Prompt 1:, **Bagian 2:**, Scene 3 -)
+  {
+    const chunks = [];
+    let current = null;
+    let markerCount = 0;
+    for (const line of lines) {
+      const trimmed = line.trim();
+      const m = line.match(labeledLineRe);
+      if (m) {
+        markerCount++;
+        if (current && current.trim()) chunks.push(current.trim());
+        const rest = (m[1] || "").replace(/^\*+\s*/, "").trim();
+        current = rest;
+      } else if (current !== null && trimmed) {
+        current = current ? `${current} ${trimmed}` : trimmed;
+      }
+    }
+    if (current && current.trim()) chunks.push(current.trim());
+    if (markerCount >= 2 && chunks.length >= 2) {
+      return finalizeParsedSegmentsJs(chunks);
+    }
+  }
+
+  // 1B. Inline labeled markers in unbroken paragraph (e.g. "Prompt 1: ... Prompt 2: ... Prompt 3: ...")
+  {
+    const matches = Array.from(normalized.matchAll(inlineLabeledRe));
+    if (matches.length >= 2) {
+      const chunks = [];
+      for (let i = 0; i < matches.length; i++) {
+        const start = (matches[i].index || 0) + matches[i][0].length;
+        const end = i + 1 < matches.length ? (matches[i + 1].index || normalized.length) : normalized.length;
+        if (end > start) {
+          const slice = normalized
+            .slice(start, end)
+            .replace(/^\*+|\*+$/g, "")
+            .replace(/\s+/g, " ")
+            .trim();
+          if (slice.length >= 6) chunks.push(slice);
+        }
+      }
+      if (chunks.length >= 2) {
+        return finalizeParsedSegmentsJs(chunks);
+      }
+    }
+  }
+
+  // 2A. Numbered list per line (1. ..., 2) ..., **3.** ...)
+  {
+    const chunks = [];
+    let current = null;
+    let itemCount = 0;
+    for (const line of lines) {
+      const trimmed = line.trim();
+      const m = line.match(numberedLineRe);
+      const num = m ? parseInt(m[1], 10) : NaN;
+      if (m && num >= 1) {
+        itemCount++;
+        if (current && current.trim()) chunks.push(current.trim());
+        current = (m[2] || "").replace(/^\*+\s*/, "").trim();
+      } else if (current !== null && trimmed) {
+        current = current ? `${current} ${trimmed}` : trimmed;
+      }
+    }
+    if (current && current.trim()) chunks.push(current.trim());
+    if (itemCount >= 2 && chunks.length >= 2) {
+      return finalizeParsedSegmentsJs(chunks);
+    }
+  }
+
+  // 2B. Inline sequential numbered prompts (e.g. "1. Pertama... 2. Kedua... 3. Ketiga...")
+  {
+    const matches = Array.from(normalized.matchAll(inlineNumberedRe));
+    const seqMatches = [];
+    let expected = 1;
+    for (const m of matches) {
+      const n = parseInt(m[1], 10);
+      if (n === expected) {
+        seqMatches.push(m);
+        expected++;
+      }
+    }
+    if (seqMatches.length >= 2) {
+      const chunks = [];
+      for (let i = 0; i < seqMatches.length; i++) {
+        const start = (seqMatches[i].index || 0) + seqMatches[i][0].length;
+        const end = i + 1 < seqMatches.length ? (seqMatches[i + 1].index || normalized.length) : normalized.length;
+        if (end > start) {
+          const slice = normalized.slice(start, end).replace(/\s+/g, " ").trim();
+          if (slice.length >= 10) chunks.push(slice);
+        }
+      }
+      if (chunks.length >= 2) {
+        return finalizeParsedSegmentsJs(chunks);
+      }
+    }
+  }
+
+  // 3. Explicit divider lines (---, ===, ***)
+  if (lines.some((l) => dividerLineRe.test(l))) {
+    const chunks = [];
+    let buf = [];
+    for (const line of lines) {
+      if (dividerLineRe.test(line)) {
+        const s = buf.join(" ").replace(/\s+/g, " ").trim();
+        if (s.length >= 8) chunks.push(s);
+        buf = [];
+      } else if (line.trim()) {
+        buf.push(line.trim());
+      }
+    }
+    const tail = buf.join(" ").replace(/\s+/g, " ").trim();
+    if (tail.length >= 8) chunks.push(tail);
+    if (chunks.length >= 2) {
+      return finalizeParsedSegmentsJs(chunks);
+    }
+  }
+
+  // 4. Bullet list (- ..., * ..., • ...)
+  {
+    const chunks = [];
+    let current = null;
+    let bulletCount = 0;
+    for (const line of lines) {
+      const m = line.match(bulletLineRe);
+      if (m) {
+        bulletCount++;
+        if (current && current.trim().length >= 10) chunks.push(current.trim());
+        current = (m[1] || "").trim();
+      } else if (current !== null && line.trim()) {
+        current = `${current} ${line.trim()}`;
+      }
+    }
+    if (current && current.trim().length >= 10) chunks.push(current.trim());
+    if (bulletCount >= 2 && chunks.length >= 2) {
+      return finalizeParsedSegmentsJs(chunks);
+    }
+  }
+
+  // 5. Blank-line separated multi-paragraph prompts
+  {
+    const paragraphs = normalized
+      .split(/\n\s*\n+/)
+      .map((p) => p.replace(/\s+/g, " ").trim())
+      .filter((p) => p.length >= 15);
+    if (paragraphs.length >= 2) {
+      return finalizeParsedSegmentsJs(paragraphs);
+    }
+  }
+
+  // 6. Distinct single-newline prompts
+  {
+    const nonEmpty = lines.map((l) => l.trim()).filter(Boolean);
+    const minLen = nonEmpty.length >= 3 ? 20 : 28;
+    const ok =
+      nonEmpty.length >= 2 &&
+      nonEmpty.every((l) => l.length >= minLen && /^[A-Z0-9"']/.test(l));
+    if (ok) {
+      return finalizeParsedSegmentsJs(nonEmpty);
+    }
+  }
+
+  return [];
+}
+
+function syncMultiPromptFromInput(rawText) {
+  const rawStr = String(rawText || "").trim();
+  if (rawStr === state.lastParsedPromptRaw) return;
+  state.lastParsedPromptRaw = rawStr;
+  const parsed = parseMultiPromptSegments(rawStr);
+  state.parsedPromptParts = parsed;
+  if (parsed.length >= 2) {
+    state.targetVideoCount = Math.max(1, parsed.length);
+  }
+  renderMultiPromptBox();
+  renderQuickToolbar();
+  renderTopBar();
+}
+
+function renderMultiPromptBox() {
+  const box = document.getElementById("multiPromptDetectedBox");
+  if (!box) return;
+  const parts = state.parsedPromptParts || [];
+  if (parts.length < 2) {
+    box.classList.add("hidden");
+    return;
+  }
+  box.classList.remove("hidden");
+  const selected = parts.filter((p) => p.isSelected);
+  document.getElementById("multiPromptDetectedTitle").textContent =
+    `✂ ${parts.length} Prompt Terpotong Otomatis → ${selected.length} Bagian Aktif`;
+  document.getElementById("multiPromptDetectedSubtitle").textContent =
+    `Tekan Generate untuk langsung membuat Bagian 1–${selected.length} berurutan.`;
+
+  const selAllBtn = document.getElementById("selectAllMultiPromptBtn");
+  if (selAllBtn) {
+    selAllBtn.classList.toggle("hidden", selected.length >= parts.length);
+  }
+
+  const chipsRow = document.getElementById("multiPromptChipsRow");
+  chipsRow.innerHTML = "";
+  parts.forEach((seg, idx) => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = `chip${seg.isSelected ? " active" : ""}`;
+    chip.textContent = `${seg.isSelected ? "✓ " : ""}Bagian ${idx + 1}`;
+    chip.onclick = () => {
+      if (state.isGenerating) return;
+      const activeCount = state.parsedPromptParts.filter((p) => p.isSelected).length;
+      if (seg.isSelected && activeCount <= 1) {
+        showToast("Minimal 1 bagian prompt harus tetap dipilih.");
+        return;
+      }
+      seg.isSelected = !seg.isSelected;
+      const nextCount = state.parsedPromptParts.filter((p) => p.isSelected).length;
+      state.targetVideoCount = Math.max(1, nextCount);
+      state.scriptDraft = null;
+      renderMultiPromptBox();
+      renderQuickToolbar();
+      renderTopBar();
+      renderPreviewCanvas();
+    };
+    chipsRow.appendChild(chip);
+  });
+
+  const previewList = document.getElementById("multiPromptPreviewList");
+  previewList.innerHTML = "";
+  selected.forEach((seg, orderIdx) => {
+    const item = document.createElement("div");
+    item.className = "list-item";
+    item.style.padding = "6px 8px";
+    const snippet = seg.text.length > 130 ? `${seg.text.slice(0, 130)}…` : seg.text;
+    item.innerHTML = `
+      <div style="display:flex;gap:6px;align-items:flex-start;">
+        <strong style="color:var(--primary);font-size:10.5px;white-space:nowrap;">Bagian ${orderIdx + 1}</strong>
+        <span class="muted" style="font-size:10.5px;line-height:1.35;">${escapeHtml(snippet)}</span>
+      </div>
+    `;
+    previewList.appendChild(item);
+  });
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 function buildStoryDraft(topicInput, count) {
+  const parts = state.parsedPromptParts || [];
+  if (parts.length >= 2) {
+    const selected = parts.filter((p) => p.isSelected);
+    const activeParts = selected.length ? selected : parts;
+    const firstTitle = cleanPromptHeadline(activeParts[0]?.text, 0);
+    const scenes = activeParts.map((seg, i) => {
+      const words = seg.text.split(/\s+/).filter(Boolean).length;
+      const durMs = Math.min(12000, Math.max(4200, Math.round((words / 2.35) * 1000)));
+      return {
+        index: i,
+        title: `Bagian ${i + 1}: ${cleanPromptHeadline(seg.text, i)}`,
+        mood: typeof inferMoodFromText === "function" ? inferMoodFromText(seg.text) : seg.mood,
+        narration: seg.text,
+        durationMs: durMs,
+      };
+    });
+    return {
+      title: firstTitle || `Kisah ${scenes.length} Bagian`,
+      scenes,
+      fullNarration: scenes.map((s) => s.narration).join(" "),
+    };
+  }
+
   const topic = (topicInput || "Kisah Sejarah Nusantara").trim();
-  const safeCount = Math.min(25, Math.max(1, Number(count) || 5));
+  const safeCount = Math.max(1, Number(count) || 5);
   const phases = [
     { label: "Awal Kisah", mood: "CALM", action: "Di desa pesisir Nusantara yang damai, kisah ini pun bermula penuh harapan." },
     { label: "Perjalanan & Ujian", mood: "HAPPY", action: "Langkah demi langkah ditempuh melewati lautan dan tantangan baru." },
@@ -675,9 +985,8 @@ async function autoSplitCollageFile(file) {
       right: Math.min(w, Math.round(r.right * invX)),
       bottom: Math.min(h, Math.round(r.bottom * invY)),
     }))
-    .filter((r) => (r.right - r.left) >= w * 0.12 && (r.bottom - r.top) >= h * 0.12)
-    .sort((a, b) => (Math.floor(a.top / rowTol) - Math.floor(b.top / rowTol)) || (a.left - b.left))
-    .slice(0, 25);
+    .filter((r) => (r.right - r.left) >= w * 0.06 && (r.bottom - r.top) >= h * 0.06)
+    .sort((a, b) => (Math.floor(a.top / rowTol) - Math.floor(b.top / rowTol)) || (a.left - b.left));
 
   if (fullRects.length < 2) {
     return [{ id: uid(), name: file.name, dataUrl, moodHint: "AUTO", fromCollage: false }];
@@ -1029,6 +1338,7 @@ async function generateVideosNow() {
   // Create/resume AudioContext immediately inside the click user-gesture before any async awaits
   const gestureAudioCtx = createOrResumeAudioContext();
   state.promptInput = prompt;
+  syncMultiPromptFromInput(prompt);
   state.isGenerating = true;
   renderTopBar();
 
@@ -1040,7 +1350,11 @@ async function generateVideosNow() {
   overlay.classList.remove("hidden");
 
   try {
-    const draft = state.scriptDraft || buildStoryDraft(prompt, state.targetVideoCount);
+    const selectedMultiCount = (state.parsedPromptParts || []).filter((p) => p.isSelected).length;
+    const useMultiDraft = (state.parsedPromptParts || []).length >= 2 && selectedMultiCount > 0;
+    const draft = (state.scriptDraft && (!useMultiDraft || state.scriptDraft.scenes.length === selectedMultiCount))
+      ? state.scriptDraft
+      : buildStoryDraft(prompt, useMultiDraft ? selectedMultiCount : state.targetVideoCount);
     state.scriptDraft = draft;
     renderScriptDraft();
 
@@ -1504,6 +1818,7 @@ function renderAll() {
   renderQuickToolbar();
   renderQuickPanel();
   renderActiveResultBox();
+  renderMultiPromptBox();
   renderPromptPresets();
   renderScriptDraft();
   renderCreditSummaries();
@@ -1514,7 +1829,7 @@ function renderAll() {
 function renderTopBar() {
   const cfg = state.appConfig;
   document.getElementById("topAppTitle").textContent = cfg.appTitle || "Studio Video Sejarah";
-  const count = Math.min(25, Math.max(1, Number(state.targetVideoCount) || 5));
+  const count = Math.max(1, Number(state.targetVideoCount) || 5);
   const modeStr = state.batchOutputMode === "SEPARATE_FIVE" ? `${count} Terpisah` : "Komplit";
   const defaultSub = `MP4 ${state.aspectRatio}${state.animateImagesAsGif ? " + GIF" : ""} • ${modeStr} • ${state.economyMode ? "Hemat" : "API"}${!hasProAccess() ? " • PRO" : ""}`;
   document.getElementById("topAppSubtitle").textContent = cfg.appSubtitle || defaultSub;
@@ -1761,12 +2076,12 @@ function renderQuickPanel() {
     };
   } else if (tool === "COUNT") {
     panel.innerHTML = `
-      <strong style="color:var(--primary);">🔢 Jumlah Video / Bagian (1–25)</strong>
+      <strong style="color:var(--primary);">🔢 Jumlah Video / Bagian (Tanpa Batas)</strong>
       <div class="chips-row" id="countPresetsRow"></div>
-      <input type="number" id="quickCountInput" min="1" max="25" value="${state.targetVideoCount}" />
+      <input type="number" id="quickCountInput" min="1" value="${state.targetVideoCount}" />
     `;
     const row = document.getElementById("countPresetsRow");
-    [1, 3, 5, 8, 10].forEach((n) => {
+    [1, 3, 5, 8, 10, 20, 30, 50].forEach((n) => {
       const b = document.createElement("button");
       b.className = `chip${state.targetVideoCount === n ? " active" : ""}`;
       b.textContent = `${n} Video`;
@@ -1774,7 +2089,7 @@ function renderQuickPanel() {
       row.appendChild(b);
     });
     document.getElementById("quickCountInput").oninput = (e) => {
-      const v = Math.min(25, Math.max(1, parseInt(e.target.value || "5", 10) || 5));
+      const v = Math.max(1, parseInt(e.target.value || "1", 10) || 1);
       state.targetVideoCount = v;
       state.scriptDraft = null;
       renderQuickToolbar();
@@ -1962,6 +2277,7 @@ function renderPromptPresets() {
       state.promptInput = p;
       document.getElementById("promptInput").value = p;
       state.scriptDraft = null;
+      syncMultiPromptFromInput(p);
       renderAll();
     };
     row.appendChild(b);
@@ -2385,14 +2701,17 @@ function computeCollageGrid(count) {
   if (count <= 12) return [3, 4];
   if (count <= 16) return [4, 4];
   if (count <= 20) return [4, 5];
-  return [5, 5];
+  if (count <= 25) return [5, 5];
+  const cols = Math.max(5, Math.ceil(Math.sqrt(count)));
+  const rows = Math.max(1, Math.ceil(count / cols));
+  return [cols, rows];
 }
 
 function buildGeminiPromptText() {
   const topic = (document.getElementById("promptInput")?.value || state.promptInput || "Malin Kundang").trim();
   const tpl = TEMPLATES.find((t) => t.id === state.selectedTemplateId) || TEMPLATES[0];
   const moodObj = MUSIC_MOODS.find((m) => m.id === state.musicMood) || MUSIC_MOODS[0];
-  const count = Math.min(25, Math.max(1, Number(state.targetVideoCount) || 5));
+  const count = Math.max(1, Number(state.targetVideoCount) || 5);
 
   const draft = state.scriptDraft?.scenes?.length
     ? state.scriptDraft
@@ -2458,11 +2777,30 @@ function bindEvents() {
   document.getElementById("assistScriptBtn").onclick = () => {
     const prompt = document.getElementById("promptInput").value.trim() || "Malin Kundang";
     state.promptInput = prompt;
+    syncMultiPromptFromInput(prompt);
     state.scriptDraft = buildStoryDraft(prompt, state.targetVideoCount);
     renderScriptDraft();
     renderPreviewCanvas();
-    showToast(`Naskah ${state.scriptDraft.scenes.length} adegan berhasil dibuat!`);
+    const isMulti = (state.parsedPromptParts || []).length >= 2;
+    showToast(
+      isMulti
+        ? `${state.scriptDraft.scenes.length} prompt ditata ke Bagian 1–${state.scriptDraft.scenes.length}!`
+        : `Naskah ${state.scriptDraft.scenes.length} adegan berhasil dibuat!`
+    );
   };
+  const selectAllMultiBtn = document.getElementById("selectAllMultiPromptBtn");
+  if (selectAllMultiBtn) {
+    selectAllMultiBtn.onclick = () => {
+      if (!state.parsedPromptParts.length) return;
+      state.parsedPromptParts.forEach((p) => { p.isSelected = true; });
+      state.targetVideoCount = Math.max(1, state.parsedPromptParts.length);
+      state.scriptDraft = null;
+      renderMultiPromptBox();
+      renderQuickToolbar();
+      renderTopBar();
+      renderPreviewCanvas();
+    };
+  }
   const promptGeminiBtn = document.getElementById("promptCardSendGeminiBtn");
   if (promptGeminiBtn) {
     promptGeminiBtn.onclick = sendCurrentPromptToGemini;
@@ -2470,6 +2808,8 @@ function bindEvents() {
 
   document.getElementById("promptInput").oninput = (e) => {
     state.promptInput = e.target.value;
+    state.scriptDraft = null;
+    syncMultiPromptFromInput(e.target.value);
     renderPreviewCanvas();
   };
 

@@ -323,7 +323,7 @@ class VideoFileStorage(private val context: Context) {
         withContext(Dispatchers.IO) {
             val resolver = context.contentResolver
             val imported = mutableListOf<com.example.model.ImportedSceneMedia>()
-            uris.take(25).forEachIndexed { idx, uri ->
+            uris.forEachIndexed { idx, uri ->
                 runCatching {
                     val mime = resolver.getType(uri).orEmpty().lowercase()
                     val isVideo = mime.startsWith("video/") ||

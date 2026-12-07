@@ -539,7 +539,7 @@ fun StudioQuickCountPanel(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "Maks 25 Video",
+                text = "Tanpa Batas",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
             )
@@ -552,7 +552,7 @@ fun StudioQuickCountPanel(
         ) {
             FilledTonalButton(
                 onClick = {
-                    val next = (safeVideoCount - 1).coerceIn(1, 25)
+                    val next = (safeVideoCount - 1).coerceAtLeast(1)
                     onCountFieldChange(next.toString())
                     onTargetVideoCountChange(next)
                 },
@@ -570,10 +570,10 @@ fun StudioQuickCountPanel(
             OutlinedTextField(
                 value = countFieldText,
                 onValueChange = { raw ->
-                    val digits = raw.filter { it.isDigit() }.take(2)
+                    val digits = raw.filter { it.isDigit() }.take(4)
                     onCountFieldChange(digits)
                     digits.toIntOrNull()?.let { parsed ->
-                        if (parsed in 1..25) {
+                        if (parsed >= 1) {
                             onTargetVideoCountChange(parsed)
                         }
                     }
@@ -598,11 +598,11 @@ fun StudioQuickCountPanel(
 
             FilledTonalButton(
                 onClick = {
-                    val next = (safeVideoCount + 1).coerceIn(1, 25)
+                    val next = (safeVideoCount + 1).coerceAtLeast(1)
                     onCountFieldChange(next.toString())
                     onTargetVideoCountChange(next)
                 },
-                enabled = !isGenerating && safeVideoCount < 25,
+                enabled = !isGenerating,
                 contentPadding = PaddingValues(0.dp),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
@@ -620,7 +620,7 @@ fun StudioQuickCountPanel(
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            listOf(3, 5, 8, 10, 15, 20).forEach { preset ->
+            listOf(3, 5, 8, 10, 15, 20, 30, 50).forEach { preset ->
                 FilterChip(
                     selected = safeVideoCount == preset,
                     onClick = {

@@ -97,7 +97,7 @@ class SettingsDataStore(private val context: Context) {
             creditKeys = decodeCreditKeys(prefs[Keys.CREDIT_KEYS_JSON].orEmpty()),
             creditsPerScene = (prefs[Keys.CREDITS_PER_SCENE] ?: 10.0).coerceIn(1.0, 200.0),
             vidogridModel = VidoGridModelOption.fromId(prefs[Keys.VIDOGRID_MODEL] ?: VidoGridModelOption.VEO_3.id),
-            targetVideoCount = (prefs[Keys.TARGET_VIDEO_COUNT] ?: 5).coerceIn(1, 25),
+            targetVideoCount = (prefs[Keys.TARGET_VIDEO_COUNT] ?: 5).coerceAtLeast(1),
             customVoices = customVoices,
             selectedCustomVoiceId = selectedCustomId,
             autoSplitCollage = prefs[Keys.AUTO_SPLIT_COLLAGE] ?: true,
@@ -132,7 +132,7 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.CREDIT_KEYS_JSON] = encodeCreditKeys(config.creditKeys)
             prefs[Keys.CREDITS_PER_SCENE] = config.creditsPerScene.coerceIn(1.0, 200.0)
             prefs[Keys.VIDOGRID_MODEL] = config.vidogridModel.id
-            prefs[Keys.TARGET_VIDEO_COUNT] = config.targetVideoCount.coerceIn(1, 25)
+            prefs[Keys.TARGET_VIDEO_COUNT] = config.targetVideoCount.coerceAtLeast(1)
             prefs[Keys.CUSTOM_VOICES_JSON] = encodeCustomVoices(config.customVoices)
             prefs[Keys.SELECTED_CUSTOM_VOICE_ID] = config.selectedCustomVoiceId.orEmpty()
             prefs[Keys.AUTO_SPLIT_COLLAGE] = config.autoSplitCollage

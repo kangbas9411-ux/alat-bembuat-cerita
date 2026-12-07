@@ -25,6 +25,8 @@ import com.example.model.CaptionBoxStyleOption
 import com.example.model.CaptionFontOption
 import com.example.model.CaptionPositionOption
 import com.example.model.CaptionTextShape
+import com.example.model.CharacterAction
+import com.example.model.CharacterRole
 import com.example.model.CustomVoiceEntry
 import com.example.model.GeneratedScriptResult
 import com.example.model.HistoricalScene
@@ -34,9 +36,12 @@ import com.example.model.LocalApiConfig
 import com.example.model.MemberAccessRecord
 import com.example.model.NarrationMusicMood
 import com.example.model.NarrationVoiceOption
+import com.example.model.ParsedPromptSegment
 import com.example.model.ProDownloadTarget
 import com.example.model.PromptAssistState
 import com.example.model.RenderProgress
+import com.example.model.SceneEnvironment
+import com.example.model.StoryMood
 import com.example.model.SubtitleCue
 import com.example.model.TtsProviderOption
 import com.example.model.UserPreferences
@@ -281,7 +286,7 @@ class StudioViewModel(
 
     private val _targetVideoCount = MutableStateFlow<Int?>(null)
     val targetVideoCount: StateFlow<Int> = combine(localConfig, _targetVideoCount) { cfg, override ->
-        (override ?: cfg.targetVideoCount).coerceIn(1, 25)
+        (override ?: cfg.targetVideoCount).coerceAtLeast(1)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
@@ -354,6 +359,9 @@ class StudioViewModel(
     private val _promptAssistState = MutableStateFlow<PromptAssistState>(PromptAssistState.Idle)
     val promptAssistState: StateFlow<PromptAssistState> = _promptAssistState.asStateFlow()
 
+    private val _detectedMultiPrompts = MutableStateFlow<List<ParsedPromptSegment>>(emptyList())
+    val detectedMultiPrompts: StateFlow<List<ParsedPromptSegment>> = _detectedMultiPrompts.asStateFlow()
+
     private val _importedMedia = MutableStateFlow<List<ImportedSceneMedia>>(emptyList())
     val importedMedia: StateFlow<List<ImportedSceneMedia>> = _importedMedia.asStateFlow()
 
@@ -384,15 +392,50 @@ class StudioViewModel(
     }
 
     fun updatePromptInput(value: String) {
+        if (value == _promptInput.value && _detectedMultiPrompts.value.isNotEmpty()) {
+            return
+        }
         _promptInput.value = value
+        val parsed = parseMultiPromptSegments(value)
+        _detectedMultiPrompts.value = parsed
+        if (parsed.size >= 2) {
+            _targetVideoCount.value = parsed.size.coerceAtLeast(1)
+        }
         val ready = _promptAssistState.value as? PromptAssistState.Ready
         if (ready != null && value.trim() != ready.draft.enhancedPrompt.trim()) {
             _promptAssistState.value = PromptAssistState.Idle
         }
     }
 
+    fun toggleMultiPromptSegment(index: Int) {
+        val current = _detectedMultiPrompts.value
+        if (current.isEmpty()) return
+        val currentlySelected = current.count { it.isSelected }
+        val target = current.firstOrNull { it.index == index } ?: return
+        if (target.isSelected && currentlySelected <= 1) {
+            _statusBanner.value = "Minimal 1 bagian prompt harus tetap dipilih."
+            return
+        }
+        val updated = current.map { seg ->
+            if (seg.index == index) seg.copy(isSelected = !seg.isSelected) else seg
+        }
+        _detectedMultiPrompts.value = updated
+        val selectedCount = updated.count { it.isSelected }.coerceAtLeast(1)
+        _targetVideoCount.value = selectedCount
+        _promptAssistState.value = PromptAssistState.Idle
+    }
+
+    fun selectAllMultiPromptSegments() {
+        val current = _detectedMultiPrompts.value
+        if (current.isEmpty()) return
+        val updated = current.map { it.copy(isSelected = true) }
+        _detectedMultiPrompts.value = updated
+        _targetVideoCount.value = updated.size.coerceAtLeast(1)
+        _promptAssistState.value = PromptAssistState.Idle
+    }
+
     fun updateTargetVideoCount(count: Int) {
-        val safe = count.coerceIn(1, 25)
+        val safe = count.coerceAtLeast(1)
         _targetVideoCount.value = safe
         val ready = _promptAssistState.value as? PromptAssistState.Ready
         if (ready != null && ready.draft.scenes.size != safe) {
@@ -641,13 +684,44 @@ class StudioViewModel(
         val currentRaw = _promptInput.value
         val template = _selectedTemplate.value
         val economy = localConfig.value.economyMode
-        val requestedCount = targetVideoCount.value.coerceIn(1, 25)
+        val requestedCount = targetVideoCount.value.coerceAtLeast(1)
         val currentMedia = _importedMedia.value
+        val detectedParts = _detectedMultiPrompts.value
+        val selectedMultiParts = if (detectedParts.size >= 2) {
+            detectedParts.filter { it.isSelected }.ifEmpty { detectedParts }
+        } else {
+            emptyList()
+        }
 
         assistJob = viewModelScope.launch {
             _promptAssistState.value = PromptAssistState.Loading
             val thumbs = mutableListOf<Pair<Int, Bitmap>>()
             try {
+                if (selectedMultiParts.size >= 2 || (detectedParts.size >= 2 && selectedMultiParts.isNotEmpty())) {
+                    val draft = buildDraftFromMultiPrompts(
+                        rawPrompt = currentRaw,
+                        selectedSegments = selectedMultiParts,
+                        template = template,
+                    )
+                    _promptAssistState.value = PromptAssistState.Ready(draft)
+                    if (_importedMedia.value.isNotEmpty() && draft.scenes.isNotEmpty()) {
+                        val matchOutcome = runCatching {
+                            smartCollageProcessor.matchMediaToStoryScenes(
+                                scenes = draft.scenes,
+                                media = _importedMedia.value,
+                                economyMode = economy,
+                            )
+                        }.getOrNull()
+                        if (matchOutcome != null) {
+                            _importedMedia.value = matchOutcome.updatedMediaLibrary
+                            _statusBanner.value = matchOutcome.summaryNote
+                        }
+                    } else {
+                        _statusBanner.value = "${selectedMultiParts.size} prompt berhasil ditata menjadi Bagian 1–${selectedMultiParts.size}!"
+                    }
+                    return@launch
+                }
+
                 if (currentMedia.isNotEmpty()) {
                     withContext(Dispatchers.IO) {
                         currentMedia.take(12).forEachIndexed { idx, media ->
@@ -757,7 +831,7 @@ class StudioViewModel(
                     expandedItems.addAll(newlyImported)
                 }
 
-                var merged = (_importedMedia.value + expandedItems).take(25)
+                var merged = _importedMedia.value + expandedItems
                 val readyDraft = (_promptAssistState.value as? PromptAssistState.Ready)?.draft
                 var matchedSummary: String? = null
                 if (readyDraft != null && readyDraft.scenes.isNotEmpty() && merged.size >= 2) {
@@ -780,13 +854,13 @@ class StudioViewModel(
                     collageCount > 0 && matchedSummary != null ->
                         "$collageCount foto kolase dipotong menjadi ${expandedItems.size} panel & langsung dicocokkan ke alur cerita!"
                     collageCount > 0 ->
-                        "$collageCount foto kolase otomatis dipotong menjadi ${expandedItems.size} panel adegan (${merged.size}/25)."
+                        "$collageCount foto kolase otomatis dipotong menjadi ${expandedItems.size} panel adegan (total ${merged.size})."
                     matchedSummary != null ->
-                        "${expandedItems.size} media siap & diselaraskan dengan alur cerita (${merged.size}/25)."
+                        "${expandedItems.size} media siap & diselaraskan dengan alur cerita (total ${merged.size})."
                     fromWhatsAppShare ->
                         "${expandedItems.size} media kiriman siap dipakai untuk adegan video."
                     else ->
-                        "${expandedItems.size} media galeri ditambahkan (${merged.size}/25 adegan)."
+                        "${expandedItems.size} media galeri ditambahkan (total ${merged.size} adegan)."
                 }
             } finally {
                 _isProcessingMedia.value = false
@@ -806,7 +880,7 @@ class StudioViewModel(
         val rawPrompt = _promptInput.value.trim()
         val template = _selectedTemplate.value
         val economy = localConfig.value.economyMode
-        val count = targetVideoCount.value.coerceIn(1, 25)
+        val count = targetVideoCount.value.coerceAtLeast(1)
 
         matchJob = viewModelScope.launch {
             _isProcessingMedia.value = true
@@ -871,16 +945,39 @@ class StudioViewModel(
 
     fun buildGeminiImagePromptText(): String {
         val draft = (_promptAssistState.value as? PromptAssistState.Ready)?.draft
-        val topic = _promptInput.value.trim().ifBlank { "Kisah Sejarah Nusantara" }
+        val detectedParts = _detectedMultiPrompts.value
+        val selectedMultiParts = if (detectedParts.size >= 2) {
+            detectedParts.filter { it.isSelected }.ifEmpty { detectedParts }
+        } else {
+            emptyList()
+        }
+        val effectiveMultiDraft = if (selectedMultiParts.isNotEmpty()) {
+            buildDraftFromMultiPrompts(
+                rawPrompt = _promptInput.value,
+                selectedSegments = selectedMultiParts,
+                template = _selectedTemplate.value,
+            )
+        } else {
+            null
+        }
+        val activeDraft = when {
+            draft != null && draft.scenes.isNotEmpty() -> draft
+            effectiveMultiDraft != null && effectiveMultiDraft.scenes.isNotEmpty() -> effectiveMultiDraft
+            else -> null
+        }
+
+        val topic = activeDraft?.title?.ifBlank { null }
+            ?: _promptInput.value.trim().lines().firstOrNull()?.take(80)?.ifBlank { null }
+            ?: "Kisah Sejarah Nusantara"
         val templateName = _selectedTemplate.value.title
         val ratioText = selectedAspectRatio.value.apiValue
         val moodLabel = selectedMusicMood.value.label
-        val count = (draft?.scenes?.size ?: targetVideoCount.value).coerceIn(1, 25)
+        val count = (activeDraft?.scenes?.size ?: targetVideoCount.value).coerceAtLeast(1)
         val (cols, rows) = computeCollageGridDimensions(count)
 
-        val sceneLines = if (draft != null && draft.scenes.isNotEmpty()) {
-            draft.scenes.map { sc ->
-                "Panel ${sc.index + 1} (${sc.sceneMood.badgeText}): ${sc.title} — ${sc.narrationText} (Visual: ${sc.visualPrompt})"
+        val sceneLines = if (activeDraft != null && activeDraft.scenes.isNotEmpty()) {
+            activeDraft.scenes.map { sc ->
+                "Panel ${sc.index + 1} (${sc.sceneMood.badgeText}): ${sc.title} — ${sc.narrationText}"
             }
         } else {
             val phases = listOf(
@@ -903,8 +1000,8 @@ class StudioViewModel(
             appendLine("- Rasio per panel: $ratioText")
             appendLine("- Nuansa visual & warna: $moodLabel ($templateName)")
             appendLine("- Aturan kolase: Beri garis pemisah tipis dan lurus di antara tiap panel agar rapi dan mudah dipotong otomatis, pertahankan wajah tokoh & kostum yang konsisten di semua panel, JANGAN tampilkan teks, angka panel, subtitle, bingkai berlebihan, atau watermark apa pun di dalam gambar.")
-            if (draft != null && draft.fullNarration.isNotBlank()) {
-                appendLine("- Ringkasan Alur Cerita: ${draft.fullNarration.trim()}")
+            if (activeDraft != null && activeDraft.fullNarration.isNotBlank()) {
+                appendLine("- Ringkasan Alur Cerita: ${activeDraft.fullNarration.trim()}")
             }
             appendLine()
             appendLine("Urutan Adegan per Panel Kolase:")
@@ -922,7 +1019,12 @@ class StudioViewModel(
         count <= 12 -> 3 to 4
         count <= 16 -> 4 to 4
         count <= 20 -> 4 to 5
-        else -> 5 to 5
+        count <= 25 -> 5 to 5
+        else -> {
+            val cols = kotlin.math.ceil(kotlin.math.sqrt(count.toDouble())).toInt().coerceAtLeast(5)
+            val rows = kotlin.math.ceil(count.toDouble() / cols.toDouble()).toInt().coerceAtLeast(1)
+            cols to rows
+        }
     }
 
     fun dismissBanner() {
@@ -932,7 +1034,7 @@ class StudioViewModel(
     fun openProjectInPreview(project: VideoProject) {
         _activeProject.value = project
         _selectedTemplate.value = VideoTemplate.fromId(project.templateId)
-        _promptInput.value = project.prompt
+        updatePromptInput(project.prompt)
         _selectedTab.value = StudioTab.VIDEO
     }
 
@@ -989,7 +1091,7 @@ class StudioViewModel(
         val template = _selectedTemplate.value
         val activeVoice = selectedVoice.value
         val batchMode = selectedBatchMode.value
-        val requestedCount = targetVideoCount.value.coerceIn(1, 25)
+        val requestedCount = targetVideoCount.value.coerceAtLeast(1)
         val activeRatio = selectedAspectRatio.value
         val activeAnimateGif = animateImagesAsGif.value
         val activeMusicMood = selectedMusicMood.value
@@ -1005,6 +1107,17 @@ class StudioViewModel(
         )
         val activeVoiceLabel = config.selectedCustomVoice?.label ?: activeVoice.label
         val readyDraft = (_promptAssistState.value as? PromptAssistState.Ready)?.draft
+        val detectedMultiParts = _detectedMultiPrompts.value
+        val selectedMultiParts = if (detectedMultiParts.size >= 2) {
+            detectedMultiParts.filter { it.isSelected }.ifEmpty { detectedMultiParts }
+        } else {
+            emptyList()
+        }
+        val effectiveCount = if (selectedMultiParts.isNotEmpty()) {
+            selectedMultiParts.size.coerceAtLeast(1)
+        } else {
+            requestedCount
+        }
         val jobId = "job_${System.currentTimeMillis()}"
 
         activeGenerationJob = viewModelScope.launch {
@@ -1014,8 +1127,28 @@ class StudioViewModel(
             val epWavFiles = mutableListOf<File>()
             val combinedWavFile = File(fileStorage.getAudioCacheDir(), "${jobId}_full.wav")
             try {
-                // Stage 1: Gemini Script & N Prompt Bersambung
-                val script: GeneratedScriptResult = if (
+                // Stage 1: Multi-Prompt Terpotong Otomatis / Gemini Script & N Prompt Bersambung
+                val script: GeneratedScriptResult = if (selectedMultiParts.isNotEmpty()) {
+                    if (readyDraft != null && readyDraft.scenes.size == selectedMultiParts.size) {
+                        _renderProgress.value = RenderProgress.Running(
+                            stageTitle = "1/4 Memakai ${selectedMultiParts.size} Bagian Prompt Siap Pakai",
+                            stageDetail = "Menyusun Bagian 1–${selectedMultiParts.size} menjadi adegan berurutan...",
+                            progress = 0.12f,
+                        )
+                        readyDraft
+                    } else {
+                        _renderProgress.value = RenderProgress.Running(
+                            stageTitle = "1/4 Menata ${selectedMultiParts.size} Prompt ke Bagian 1–${selectedMultiParts.size}",
+                            stageDetail = "Memotong setiap prompt menjadi adegan berurutan...",
+                            progress = 0.12f,
+                        )
+                        buildDraftFromMultiPrompts(
+                            rawPrompt = rawPrompt,
+                            selectedSegments = selectedMultiParts,
+                            template = template,
+                        )
+                    }
+                } else if (
                     readyDraft != null &&
                     readyDraft.scenes.size == requestedCount &&
                     (readyDraft.enhancedPrompt.trim() == rawPrompt || rawPrompt.contains(readyDraft.title, ignoreCase = true))
@@ -1044,7 +1177,7 @@ class StudioViewModel(
                     )
                 }
 
-                val scenes = script.scenes.take(requestedCount)
+                val scenes = script.scenes.take(effectiveCount)
                 val totalParts = scenes.size.coerceAtLeast(1)
 
                 // Stage 2: TTS / Custom Voice Narration per Episode
@@ -2256,12 +2389,343 @@ class StudioViewModel(
         )
     }
 
+    private fun buildDraftFromMultiPrompts(
+        rawPrompt: String,
+        selectedSegments: List<ParsedPromptSegment>,
+        template: VideoTemplate,
+    ): GeneratedScriptResult {
+        val safeSegments = selectedSegments
+        val firstHeadline = cleanPromptHeadline(safeSegments.firstOrNull()?.text.orEmpty(), 0)
+        val mainTitle = if (firstHeadline.length >= 6) firstHeadline else "Kisah ${safeSegments.size} Bagian"
+        val scenes = safeSegments.mapIndexed { idx, seg ->
+            val promptBody = seg.text.trim()
+            val role = inferRoleFromPrompt(promptBody)
+            val env = inferEnvFromPrompt(promptBody, idx)
+            val action = inferActionFromPrompt(promptBody, idx)
+            val mood = StoryMood.inferFromTextAndAction(
+                title = "",
+                visualPrompt = promptBody,
+                narrationText = promptBody,
+                action = action,
+                env = env,
+            )
+            val wordCount = promptBody.split(Regex("\\s+")).count { it.isNotBlank() }
+            val durMs = ((wordCount / 2.35) * 1000.0).toLong().coerceIn(4_500L, 14_000L)
+            HistoricalScene(
+                index = idx,
+                title = "Bagian ${idx + 1}: ${cleanPromptHeadline(promptBody, idx)}",
+                visualPrompt = promptBody,
+                narrationText = promptBody,
+                eraTag = "${template.title} • Bagian ${idx + 1}/${safeSegments.size}",
+                durationMs = durMs,
+                characterRole = role,
+                characterAction = action,
+                sceneEnvironment = env,
+                sceneMood = mood,
+            )
+        }
+        val fullNarration = scenes.joinToString(" ") { it.narrationText }
+        val totalDur = scenes.sumOf { it.durationMs }.coerceAtLeast(5_000L)
+        return GeneratedScriptResult(
+            title = mainTitle.take(64),
+            eraLabel = "${scenes.size} Prompt Terpotong Otomatis",
+            fullNarration = fullNarration,
+            scenes = scenes,
+            subtitles = splitNarrationIntoCues(fullNarration, totalDur),
+            source = "multi-prompt-auto",
+            enhancedPrompt = rawPrompt.trim(),
+        )
+    }
+
+    private fun cleanPromptHeadline(text: String, index: Int): String {
+        val cleaned = text
+            .replace(Regex("^[#*\\s\"']+"), "")
+            .replace(Regex("[*]+$"), "")
+            .trim()
+        if (cleaned.isBlank()) return "Adegan ${index + 1}"
+        val beforeSep = cleaned.split(Regex("[:.\\n—–]"), limit = 2).firstOrNull().orEmpty().trim()
+        val words = (if (beforeSep.length in 6..44) beforeSep else cleaned)
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+            .take(5)
+            .joinToString(" ")
+        return words.take(40).ifBlank { "Adegan ${index + 1}" }
+    }
+
+    private fun inferRoleFromPrompt(text: String): CharacterRole {
+        val lower = text.lowercase()
+        return when {
+            listOf("raja", "ratu", "sultan", "patih", "maharaja", "istana", "keraton", "putri").any { it in lower } ->
+                CharacterRole.KING_QUEEN
+            listOf("prajurit", "perang", "pedang", "keris", "tombak", "pasukan", "pahlawan", "pejuang").any { it in lower } ->
+                CharacterRole.WARRIOR
+            listOf("ibu", "nenek", "tetua", "orang tua", "bunda").any { it in lower } ->
+                CharacterRole.MOTHER_ELDER
+            listOf("kapal", "laut", "layar", "pelaut", "malin", "dermaga", "samudra").any { it in lower } ->
+                CharacterRole.MALIN_SAILOR
+            else -> CharacterRole.TRAVELER
+        }
+    }
+
+    private fun inferEnvFromPrompt(text: String, index: Int): SceneEnvironment {
+        val lower = text.lowercase()
+        return when {
+            listOf("samudra", "ombak", "laut lepas", "kapal berlayar", "tengah laut").any { it in lower } ->
+                SceneEnvironment.OCEAN
+            listOf("pelabuhan", "dermaga", "pantai", "pesisir").any { it in lower } ->
+                SceneEnvironment.HARBOR
+            listOf("istana", "kerajaan", "keraton", "singgasana", "benteng", "candi").any { it in lower } ->
+                SceneEnvironment.KINGDOM
+            listOf("hutan", "gunung", "rimba", "lembah", "sungai").any { it in lower } ->
+                SceneEnvironment.FOREST
+            listOf("desa", "kampung", "pasar", "rumah", "gubuk").any { it in lower } ->
+                SceneEnvironment.VILLAGE
+            else -> SceneEnvironment.entries[index % SceneEnvironment.entries.size]
+        }
+    }
+
+    private fun inferActionFromPrompt(text: String, index: Int): CharacterAction {
+        val lower = text.lowercase()
+        return when {
+            listOf("perang", "bertarung", "serang", "pedang", "badai", "gempur", "marah", "konflik").any { it in lower } ->
+                CharacterAction.BATTLE
+            listOf("berlayar", "kapal", "mendayung", "mengarungi", "berangkat").any { it in lower } ->
+                CharacterAction.SAILING
+            listOf("berlutut", "menangis", "sujud", "menyesal", "duka", "doa", "batu", "terkutuk").any { it in lower } ->
+                CharacterAction.KNEELING
+            listOf("sumpah", "pidato", "berkata", "berseru", "pengumuman", "deklarasi").any { it in lower } ->
+                CharacterAction.SPEECH
+            listOf("istana", "singgasana", "kerajaan", "upacara", "mahkota", "agung").any { it in lower } ->
+                CharacterAction.ROYAL_COURT
+            else -> CharacterAction.entries[index % CharacterAction.entries.size]
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         ttsAdapter.stopPreview()
     }
 
     companion object {
+        private val LABELED_LINE_REGEX = Regex(
+            """^\s*(?:[#*•>\-\s]*)?(?:\*{1,2})?(?:prompt|bagian|adegan|panel|scene|part|episode|video|segmen|clip)\s*#?\s*\d+\b(?:\s*\*{1,2})?(?:\s*[:.)\-–—]\s*|\s*$)?(.*)$""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val INLINE_LABELED_REGEX = Regex(
+            """(?:^|\s)(?:\*{1,2})?(?:prompt|bagian|adegan|panel|scene|part|episode|video|segmen|clip)\s*#?\s*\d+(?:\s*\*{1,2})?\s*[:)\-–—]\s*""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val NUMBERED_LINE_REGEX = Regex(
+            """^\s*(?:[#*•>\-\s]*)?(?:\*{1,2})?(\d{1,2})(?:\*{1,2})?\s*[.):\-–—]\s*(?:\*{1,2})?(.+)$"""
+        )
+        private val INLINE_NUMBERED_REGEX = Regex(
+            """(?:^|\s)(?:\*{1,2})?(\d{1,2})\.\s+(?=[A-Za-z0-9"'(\*])"""
+        )
+        private val DIVIDER_LINE_REGEX = Regex("""^\s*([-=*_])\1{2,}\s*$""")
+        private val BULLET_LINE_REGEX = Regex("""^\s*(?:[-*•])\s+(.+)$""")
+
+        fun parseMultiPromptSegments(rawInput: String): List<ParsedPromptSegment> {
+            val normalized = rawInput.replace("\r\n", "\n").replace("\r", "\n").trim()
+            if (normalized.isBlank()) return emptyList()
+
+            val lines = normalized.lines()
+
+            // 1A. Labeled multi-line headers (e.g. Prompt 1:, **Bagian 2:**, Scene 3 -)
+            run {
+                val chunks = mutableListOf<String>()
+                var current: StringBuilder? = null
+                var markerCount = 0
+                for (line in lines) {
+                    val trimmed = line.trim()
+                    val match = LABELED_LINE_REGEX.matchEntire(line)
+                    if (match != null) {
+                        markerCount++
+                        current?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { chunks.add(it) }
+                        val rest = match.groupValues[1]
+                            .replace(Regex("""^\*+\s*"""), "")
+                            .trim()
+                        current = StringBuilder(rest)
+                    } else if (current != null) {
+                        if (trimmed.isNotEmpty()) {
+                            if (current.isNotEmpty()) current.append(" ")
+                            current.append(trimmed)
+                        }
+                    }
+                }
+                current?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { chunks.add(it) }
+                if (markerCount >= 2 && chunks.size >= 2) {
+                    return finalizeParsedSegments(chunks)
+                }
+            }
+
+            // 1B. Inline labeled markers in unbroken paragraph (e.g. "Prompt 1: ... Prompt 2: ... Prompt 3: ...")
+            run {
+                val matches = INLINE_LABELED_REGEX.findAll(normalized).toList()
+                if (matches.size >= 2) {
+                    val chunks = mutableListOf<String>()
+                    for (i in matches.indices) {
+                        val contentStart = matches[i].range.last + 1
+                        val contentEnd = if (i + 1 < matches.size) matches[i + 1].range.first else normalized.length
+                        if (contentEnd > contentStart) {
+                            val slice = normalized.substring(contentStart, contentEnd)
+                                .replace(Regex("""^\*+|\*+$"""), "")
+                                .replace(Regex("""\s+"""), " ")
+                                .trim()
+                            if (slice.length >= 6) chunks.add(slice)
+                        }
+                    }
+                    if (chunks.size >= 2) {
+                        return finalizeParsedSegments(chunks)
+                    }
+                }
+            }
+
+            // 2A. Numbered list per line (1. ..., 2) ..., **3.** ...)
+            run {
+                val chunks = mutableListOf<String>()
+                var current: StringBuilder? = null
+                var itemCount = 0
+                for (line in lines) {
+                    val trimmed = line.trim()
+                    val match = NUMBERED_LINE_REGEX.matchEntire(line)
+                    val num = match?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    if (match != null && num != null && num >= 1) {
+                        itemCount++
+                        current?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { chunks.add(it) }
+                        val body = match.groupValues[2]
+                            .replace(Regex("""^\*+\s*"""), "")
+                            .trim()
+                        current = StringBuilder(body)
+                    } else if (current != null && trimmed.isNotEmpty()) {
+                        if (current.isNotEmpty()) current.append(" ")
+                        current.append(trimmed)
+                    }
+                }
+                current?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { chunks.add(it) }
+                if (itemCount >= 2 && chunks.size >= 2) {
+                    return finalizeParsedSegments(chunks)
+                }
+            }
+
+            // 2B. Inline sequential numbered prompts (e.g. "1. Pertama... 2. Kedua... 3. Ketiga...")
+            run {
+                val matches = INLINE_NUMBERED_REGEX.findAll(normalized).toList()
+                val seqMatches = mutableListOf<MatchResult>()
+                var expected = 1
+                for (m in matches) {
+                    val n = m.groupValues[1].toIntOrNull()
+                    if (n == expected) {
+                        seqMatches.add(m)
+                        expected++
+                    }
+                }
+                if (seqMatches.size >= 2) {
+                    val chunks = mutableListOf<String>()
+                    for (i in seqMatches.indices) {
+                        val contentStart = seqMatches[i].range.last + 1
+                        val contentEnd = if (i + 1 < seqMatches.size) seqMatches[i + 1].range.first else normalized.length
+                        if (contentEnd > contentStart) {
+                            val slice = normalized.substring(contentStart, contentEnd)
+                                .replace(Regex("""\s+"""), " ")
+                                .trim()
+                            if (slice.length >= 10) chunks.add(slice)
+                        }
+                    }
+                    if (chunks.size >= 2) {
+                        return finalizeParsedSegments(chunks)
+                    }
+                }
+            }
+
+            // 3. Explicit divider lines (---, ===, ***)
+            if (lines.any { DIVIDER_LINE_REGEX.matches(it) }) {
+                val chunks = mutableListOf<String>()
+                val buf = StringBuilder()
+                for (line in lines) {
+                    if (DIVIDER_LINE_REGEX.matches(line)) {
+                        val s = buf.toString().replace(Regex("""\s+"""), " ").trim()
+                        if (s.length >= 8) chunks.add(s)
+                        buf.clear()
+                    } else if (line.isNotBlank()) {
+                        if (buf.isNotEmpty()) buf.append(" ")
+                        buf.append(line.trim())
+                    }
+                }
+                val tail = buf.toString().replace(Regex("""\s+"""), " ").trim()
+                if (tail.length >= 8) chunks.add(tail)
+                if (chunks.size >= 2) {
+                    return finalizeParsedSegments(chunks)
+                }
+            }
+
+            // 4. Bullet list (- ..., * ..., • ...)
+            run {
+                val chunks = mutableListOf<String>()
+                var current: StringBuilder? = null
+                var bulletCount = 0
+                for (line in lines) {
+                    val match = BULLET_LINE_REGEX.matchEntire(line)
+                    if (match != null) {
+                        bulletCount++
+                        current?.toString()?.trim()?.takeIf { it.length >= 10 }?.let { chunks.add(it) }
+                        current = StringBuilder(match.groupValues[1].trim())
+                    } else if (current != null && line.isNotBlank()) {
+                        current.append(" ").append(line.trim())
+                    }
+                }
+                current?.toString()?.trim()?.takeIf { it.length >= 10 }?.let { chunks.add(it) }
+                if (bulletCount >= 2 && chunks.size >= 2) {
+                    return finalizeParsedSegments(chunks)
+                }
+            }
+
+            // 5. Blank-line separated multi-paragraph prompts
+            run {
+                val paragraphs = normalized.split(Regex("""\n\s*\n+"""))
+                    .map { it.replace(Regex("""\s+"""), " ").trim() }
+                    .filter { it.length >= 15 }
+                if (paragraphs.size >= 2) {
+                    return finalizeParsedSegments(paragraphs)
+                }
+            }
+
+            // 6. Distinct single-newline prompts (each line is a full sentence/prompt)
+            run {
+                val nonEmpty = lines.map { it.trim() }.filter { it.isNotEmpty() }
+                val minLen = if (nonEmpty.size >= 3) 20 else 28
+                val allDistinctSentences = nonEmpty.size >= 2 &&
+                    nonEmpty.all { line ->
+                        line.length >= minLen && line.first().let { it.isUpperCase() || it.isDigit() || it == '"' || it == '\'' }
+                    }
+                if (allDistinctSentences) {
+                    return finalizeParsedSegments(nonEmpty)
+                }
+            }
+
+            return emptyList()
+        }
+
+        private fun finalizeParsedSegments(rawChunks: List<String>): List<ParsedPromptSegment> =
+            rawChunks
+                .map {
+                    it.replace(Regex("""^\*{1,2}|\*{1,2}$"""), "")
+                        .replace(Regex("""\s+"""), " ")
+                        .trim()
+                }
+                .filter { it.length >= 6 }
+                .mapIndexed { idx, text ->
+                    ParsedPromptSegment(
+                        index = idx,
+                        text = text,
+                        mood = StoryMood.inferFromTextAndAction(
+                            title = "",
+                            visualPrompt = text,
+                            narrationText = text,
+                        ),
+                        isSelected = true,
+                    )
+                }
+
         fun resolveIsAccountDisabled(
             userEmail: String?,
             memberRecords: List<MemberAccessRecord>,

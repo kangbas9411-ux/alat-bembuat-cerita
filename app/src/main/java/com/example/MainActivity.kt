@@ -225,6 +225,7 @@ private fun MainStudioScaffold(
     val captionDragPosition by studioViewModel.captionDragPosition.collectAsStateWithLifecycle()
     val captionSizeSp by studioViewModel.captionSizeSp.collectAsStateWithLifecycle()
     val promptAssistState by studioViewModel.promptAssistState.collectAsStateWithLifecycle()
+    val detectedMultiPrompts by studioViewModel.detectedMultiPrompts.collectAsStateWithLifecycle()
     val importedMedia by studioViewModel.importedMedia.collectAsStateWithLifecycle()
     val activeProject by studioViewModel.activeProject.collectAsStateWithLifecycle()
     val batchProjects by studioViewModel.lastGeneratedBatch.collectAsStateWithLifecycle()
@@ -381,6 +382,7 @@ private fun MainStudioScaffold(
                         selectedMusicMood = selectedMusicMood,
                         musicVolume = musicVolume,
                         promptAssistState = promptAssistState,
+                        detectedMultiPrompts = detectedMultiPrompts,
                         importedMedia = importedMedia,
                         isProcessingMedia = isProcessingMedia,
                         activeProject = activeProject,
@@ -399,6 +401,8 @@ private fun MainStudioScaffold(
                         onRefreshCredits = studioViewModel::refreshAllCreditBalances,
                         onOpenSettingsTab = { studioViewModel.selectTab(StudioTab.SETTINGS) },
                         onPromptChange = studioViewModel::updatePromptInput,
+                        onToggleMultiPromptSegment = studioViewModel::toggleMultiPromptSegment,
+                        onSelectAllMultiPromptSegments = studioViewModel::selectAllMultiPromptSegments,
                         onTargetVideoCountChange = studioViewModel::updateTargetVideoCount,
                         onAspectRatioSelect = studioViewModel::selectAspectRatio,
                         onToggleAnimateImagesAsGif = studioViewModel::toggleAnimateUploadedImagesAsGif,

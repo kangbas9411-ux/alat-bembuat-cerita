@@ -167,7 +167,7 @@ class GeminiHistoricalScriptGenerator : HistoricalScriptGenerator {
         sceneCount: Int,
         mediaThumbnails: List<Pair<Int, android.graphics.Bitmap>>,
     ): GeneratedScriptResult {
-        val count = sceneCount.coerceIn(1, 25)
+        val count = sceneCount.coerceAtLeast(1)
         val cleaned = rawPrompt.trim()
         val effectiveTopic = if (cleaned.isBlank()) {
             if (mediaThumbnails.isNotEmpty()) {
@@ -216,7 +216,7 @@ class GeminiHistoricalScriptGenerator : HistoricalScriptGenerator {
         economyMode: Boolean,
         sceneCount: Int,
     ): GeneratedScriptResult {
-        val count = sceneCount.coerceIn(1, 25)
+        val count = sceneCount.coerceAtLeast(1)
         val userRequest = buildString {
             appendLine("Tema / Prompt Sejarah: ${prompt.trim()}")
             appendLine("Gaya Template Visual: ${template.title} (${template.subtitle})")
@@ -236,7 +236,7 @@ class GeminiHistoricalScriptGenerator : HistoricalScriptGenerator {
         economyMode: Boolean,
         targetCount: Int,
     ): GeneratedScriptResult {
-        val count = targetCount.coerceIn(1, 25)
+        val count = targetCount.coerceAtLeast(1)
         val jsonText = if (economyMode) {
             withTimeout(FALLBACK_TIMEOUT_MS) {
                 generateJsonStream(fallbackModel, userRequestContent)

@@ -103,6 +103,7 @@ import com.example.model.ImportedSceneMedia
 import com.example.model.LocalApiConfig
 import com.example.model.NarrationMusicMood
 import com.example.model.NarrationVoiceOption
+import com.example.model.ParsedPromptSegment
 import com.example.model.PromptAssistState
 import com.example.model.RenderProgress
 import com.example.model.StoryMood
@@ -147,6 +148,7 @@ fun VideoStudioScreen(
     selectedMusicMood: NarrationMusicMood = NarrationMusicMood.AUTO_CERITA,
     musicVolume: Float = 0.26f,
     promptAssistState: PromptAssistState,
+    detectedMultiPrompts: List<ParsedPromptSegment> = emptyList(),
     importedMedia: List<ImportedSceneMedia>,
     isProcessingMedia: Boolean = false,
     activeProject: VideoProject?,
@@ -165,6 +167,8 @@ fun VideoStudioScreen(
     onRefreshCredits: () -> Unit = {},
     onOpenSettingsTab: () -> Unit = {},
     onPromptChange: (String) -> Unit,
+    onToggleMultiPromptSegment: (Int) -> Unit = {},
+    onSelectAllMultiPromptSegments: () -> Unit = {},
     onTargetVideoCountChange: (Int) -> Unit = {},
     onAspectRatioSelect: (VideoAspectRatio) -> Unit = {},
     onToggleAnimateImagesAsGif: (Boolean) -> Unit = {},
@@ -211,7 +215,7 @@ fun VideoStudioScreen(
     val isAssisting = promptAssistState is PromptAssistState.Loading
     var voiceGenderFilter by remember { mutableStateOf(VoiceGenderFilter.ALL) }
     var activeQuickTool by remember { mutableStateOf<StudioQuickTool?>(null) }
-    val safeVideoCount = targetVideoCount.coerceIn(1, 25)
+    val safeVideoCount = targetVideoCount.coerceAtLeast(1)
     var countFieldText by remember { mutableStateOf(safeVideoCount.toString()) }
 
     LaunchedEffect(safeVideoCount) {
@@ -221,7 +225,7 @@ fun VideoStudioScreen(
     }
 
     val mediaPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 25),
+        contract = ActivityResultContracts.PickMultipleVisualMedia(),
         onResult = { uris ->
             if (uris.isNotEmpty()) {
                 onImportMediaUris(uris)
@@ -1076,10 +1080,10 @@ fun VideoStudioScreen(
                     OutlinedTextField(
                         value = promptInput,
                         onValueChange = onPromptChange,
-                        label = { Text("Tema atau Prompt Sejarah") },
-                        placeholder = { Text("Contoh: Malin Kundang, Kerajaan Majapahit, Roro Jonggrang...") },
+                        label = { Text("Tema atau Prompt Sejarah (bisa tempel banyak prompt)") },
+                        placeholder = { Text("Tempel 1 tema atau banyak prompt sekaligus (Prompt 1, 2, 3...) untuk dipotong otomatis") },
                         minLines = 2,
-                        maxLines = 4,
+                        maxLines = 8,
                         enabled = !isGenerating && !isAssisting,
                         trailingIcon = {
                             Surface(
@@ -1183,6 +1187,123 @@ fun VideoStudioScreen(
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                    }
+
+                    AnimatedVisibility(visible = detectedMultiPrompts.size >= 2) {
+                        val selectedParts = detectedMultiPrompts.filter { it.isSelected }
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("multi_prompt_detected_box"),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "✂ ${detectedMultiPrompts.size} Prompt Terpotong Otomatis → ${selectedParts.size} Bagian Aktif",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.secondary,
+                                        )
+                                        Text(
+                                            text = "Tekan Generate untuk langsung membuat Bagian 1–${selectedParts.size} berurutan.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (selectedParts.size < detectedMultiPrompts.size) {
+                                        TextButton(
+                                            onClick = onSelectAllMultiPromptSegments,
+                                            enabled = !isGenerating,
+                                            modifier = Modifier.testTag("select_all_multi_prompt_button"),
+                                        ) {
+                                            Text(
+                                                text = "Pilih Semua",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    detectedMultiPrompts.forEachIndexed { idx, seg ->
+                                        FilterChip(
+                                            selected = seg.isSelected,
+                                            onClick = { if (!isGenerating) onToggleMultiPromptSegment(seg.index) },
+                                            enabled = !isGenerating,
+                                            leadingIcon = if (seg.isSelected) {
+                                                {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.CheckCircle,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(14.dp),
+                                                    )
+                                                }
+                                            } else null,
+                                            label = {
+                                                Text(
+                                                    text = "Bagian ${idx + 1}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("multi_prompt_chip_${idx + 1}"),
+                                        )
+                                    }
+                                }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    selectedParts.forEachIndexed { orderIdx, seg ->
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.Top,
+                                            ) {
+                                                Text(
+                                                    text = "Bagian ${orderIdx + 1}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                )
+                                                Text(
+                                                    text = seg.text,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 

@@ -759,7 +759,7 @@ enum class BatchOutputMode(val id: String, val label: String, val subtitle: Stri
     BOTH("BOTH", "Video + Gabungan", "Semua klip + 1 video utuh");
 
     fun labelForCount(count: Int): String {
-        val safe = count.coerceIn(1, 25)
+        val safe = count.coerceAtLeast(1)
         return when (this) {
             SEPARATE_FIVE -> "Video Terpisah"
             COMBINED_ONE -> "Video Komplit"
@@ -768,7 +768,7 @@ enum class BatchOutputMode(val id: String, val label: String, val subtitle: Stri
     }
 
     fun subtitleForCount(count: Int): String {
-        val safe = count.coerceIn(1, 25)
+        val safe = count.coerceAtLeast(1)
         return when (this) {
             SEPARATE_FIVE -> "$safe video episode terpisah (.mp4)"
             COMBINED_ONE -> "$safe video sudah jadi satu (.mp4)"
@@ -1071,6 +1071,13 @@ sealed interface PromptAssistState {
     data class Ready(val draft: GeneratedScriptResult) : PromptAssistState
     data class Error(val message: String) : PromptAssistState
 }
+
+data class ParsedPromptSegment(
+    val index: Int,
+    val text: String,
+    val mood: StoryMood = StoryMood.CALM,
+    val isSelected: Boolean = true,
+)
 
 sealed interface RenderProgress {
     data object Idle : RenderProgress
