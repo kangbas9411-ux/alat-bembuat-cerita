@@ -73,4 +73,38 @@ class ExampleUnitTest {
     assertTrue(com.example.api.tts.ModularNarrationTtsAdapter.isExplicitFemaleVoiceDescriptor("samsung-id-SMTf00"))
     assertTrue(com.example.api.tts.ModularNarrationTtsAdapter.isExplicitFemaleVoiceDescriptor("id-id-x-idc-network"))
   }
+
+  @Test
+  fun bundledCustomVoicesHaveDistinctGeminiPersonasAndStableSpectralMatch() {
+    val salma1 = com.example.model.CustomVoiceEntry("bundled_salma_1", "Salma 1", "/tmp/a.wav", 4000L, 280f, false, 1.0f, 0.5f)
+    val salma2 = com.example.model.CustomVoiceEntry("bundled_salma_2", "Salma 2", "/tmp/b.wav", 4000L, 281f, false, 1.04f, 0.42f)
+    val salma3 = com.example.model.CustomVoiceEntry("bundled_salma_3", "Salma 3", "/tmp/c.wav", 4000L, 280f, false, 0.93f, 0.65f)
+    val kangBas = com.example.model.CustomVoiceEntry("bundled_suarami_mantap", "Suara Kang Bas (Mantap)", "/tmp/d.wav", 4000L, 122f, true, 0.99f, 0.6f)
+
+    val spec1 = com.example.api.tts.ModularNarrationTtsAdapter.resolveGeminiTtsVoiceAndStyle(NarrationVoiceOption.KISAH_HANGAT, salma1)
+    val spec2 = com.example.api.tts.ModularNarrationTtsAdapter.resolveGeminiTtsVoiceAndStyle(NarrationVoiceOption.KISAH_HANGAT, salma2)
+    val spec3 = com.example.api.tts.ModularNarrationTtsAdapter.resolveGeminiTtsVoiceAndStyle(NarrationVoiceOption.KISAH_HANGAT, salma3)
+    val specKb = com.example.api.tts.ModularNarrationTtsAdapter.resolveGeminiTtsVoiceAndStyle(NarrationVoiceOption.NARATOR_WIBAWA, kangBas)
+
+    assertEquals("Sulafat", spec1.voiceName)
+    assertEquals("Laomedeia", spec2.voiceName)
+    assertEquals("Achernar", spec3.voiceName)
+    assertEquals("Alnilam", specKb.voiceName)
+    assertNotEquals(spec1.voiceName, spec2.voiceName)
+
+    val sampleRate = 24000
+    val signal = FloatArray(sampleRate) { i ->
+      (kotlin.math.sin(2.0 * kotlin.math.PI * 280.0 * i / sampleRate) * 6000.0 +
+        kotlin.math.sin(2.0 * kotlin.math.PI * 1800.0 * i / sampleRate) * 2000.0).toFloat()
+    }
+    val env = com.example.api.tts.ModularNarrationTtsAdapter.computeSixBandSpectralEnvelope(signal, sampleRate)
+    assertEquals(6, env.size)
+    assertTrue(env.all { it.isFinite() && it >= 0f })
+
+    val targetEnv = floatArrayOf(0.10f, 0.20f, 0.25f, 0.25f, 0.15f, 0.05f)
+    val shaped = com.example.api.tts.ModularNarrationTtsAdapter.applySixBandSpectralMatch(signal, sampleRate, env, targetEnv)
+    assertEquals(signal.size, shaped.size)
+    assertTrue(shaped.all { it.isFinite() })
+  }
 }
+

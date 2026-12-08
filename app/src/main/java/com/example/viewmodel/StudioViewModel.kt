@@ -200,10 +200,13 @@ class StudioViewModel(
         val normalizedExisting = currentCfg.customVoices.map { entry ->
             if (!entry.id.startsWith("bundled_salma_")) return@map entry
             val fixedPreferMale = false
-            val fixedF0 = if (entry.medianF0Hz < 175f) {
-                (entry.medianF0Hz * 2f).coerceIn(195f, 265f)
-            } else {
-                entry.medianF0Hz
+            val fixedF0 = when {
+                entry.medianF0Hz < 175f -> (entry.medianF0Hz * 2f).coerceIn(195f, 295f)
+                entry.medianF0Hz == 265f && File(entry.audioFilePath).exists() -> {
+                    val measured = ModularNarrationTtsAdapter.estimateMedianF0Hz(File(entry.audioFilePath))
+                    if (measured != null && measured >= 175f) measured.coerceIn(195f, 295f) else 280.7f
+                }
+                else -> entry.medianF0Hz.coerceIn(195f, 295f)
             }
             entry.copy(preferMale = fixedPreferMale, medianF0Hz = fixedF0)
         }
@@ -233,9 +236,9 @@ class StudioViewModel(
                         val profile = ModularNarrationTtsAdapter.analyzeVoiceAudioProfile(item.normalizedWavFile)
                         val preferMale = spec?.preferMaleDefault ?: profile.preferMale
                         val fixedF0 = if (!preferMale && profile.medianF0Hz < 175f) {
-                            (profile.medianF0Hz * 2f).coerceIn(195f, 265f)
+                            (profile.medianF0Hz * 2f).coerceIn(195f, 295f)
                         } else if (preferMale && profile.medianF0Hz > 180f) {
-                            (profile.medianF0Hz * 0.5f).coerceIn(100f, 165f)
+                            (profile.medianF0Hz * 0.5f).coerceIn(90f, 175f)
                         } else {
                             profile.medianF0Hz
                         }
@@ -765,6 +768,7 @@ class StudioViewModel(
             },
         )
         val activeLabel = activeCustom?.label ?: activeVoice.label
+        _statusBanner.value = "Menyiapkan Tes Baca dengan suara \"$activeLabel\"..."
         val sampleText = currentDraft?.scenes?.firstOrNull()?.narrationText?.takeIf { it.isNotBlank() }
             ?: "$rawPrompt. Inilah contoh pembacaan narasi menggunakan suara $activeLabel."
         ttsAdapter.testNarrationSpeech(sampleText, effectiveConfig)

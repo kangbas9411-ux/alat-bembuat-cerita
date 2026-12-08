@@ -15,13 +15,33 @@ import com.example.model.LocalApiConfig
 import com.example.model.NarrationMusicMood
 import com.example.model.NarrationVoiceOption
 import com.example.model.TtsProviderOption
+import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
+import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.GenerativeBackend
+import com.google.firebase.ai.type.InlineDataPart
+import com.google.firebase.ai.type.PublicPreviewAPI
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ResponseModality
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.SpeechConfig
+import com.google.firebase.ai.type.SpeechMetadata
+import com.google.firebase.ai.type.Voice as GeminiVoice
+import com.google.firebase.ai.type.content
+import com.google.firebase.ai.type.generationConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -42,10 +62,35 @@ import kotlin.coroutines.resume
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.log10
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 private const val TAG = "NarrationTtsAdapter"
+private const val GEMINI_TTS_PRIMARY_MODEL = "gemini-3.8-flash-tts"
+private const val GEMINI_TTS_FALLBACK_MODEL = "gemini-3.8-flash-lite-tts"
+private const val GEMINI_TTS_TIMEOUT_MS = 24_000L
+
+private val TRANSIENT_TTS_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_TTS_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_TTS_PHRASES = listOf(
+    "unavailable",
+    "overloaded",
+    "high demand",
+    "resource exhausted",
+    "resource_exhausted",
+    "quota",
+    "rate limit",
+    "too many requests",
+    "deadline exceeded",
+)
+
+data class GeminiTtsVoiceSpec(
+    val voiceName: String,
+    val style: String,
+)
 
 data class VoiceAcousticProfile(
     val medianF0Hz: Float,
@@ -93,6 +138,9 @@ class ModularNarrationTtsAdapter(
     private val previewScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pinnedVoiceNameByKey = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val calibratedBaseF0ByVoice = java.util.concurrent.ConcurrentHashMap<String, Float>()
+    private val cachedSpectralEnvelopeByKey = java.util.concurrent.ConcurrentHashMap<String, FloatArray>()
+    private val cachedClonedElevenIdByProfileKey = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val geminiTtsModelCache = java.util.concurrent.ConcurrentHashMap<String, GenerativeModel>()
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -133,7 +181,10 @@ class ModularNarrationTtsAdapter(
         }
         val ttsCandidates = (poolTtsCandidates + legacyTtsCandidate).distinctBy { it.second }
 
-        if (!config.economyMode && ttsCandidates.isNotEmpty()) {
+        val shouldTryExternalTts = ttsCandidates.isNotEmpty() &&
+            (!config.economyMode || config.ttsProvider != TtsProviderOption.ANDROID_NATIVE || poolTtsCandidates.isNotEmpty())
+        var externalErrorNotice: String? = null
+        if (shouldTryExternalTts) {
             var lastErr: Throwable? = null
             for ((candProvider, candKey, candEndpoint) in ttsCandidates) {
                 val rawEndpoint = candEndpoint.ifBlank { candProvider.defaultEndpoint }
@@ -168,14 +219,34 @@ class ModularNarrationTtsAdapter(
                     Log.w(TAG, "External TTS key failed, rotating if available", lastErr)
                 }
             }
-            val fallback = synthesizeWithAndroidTts(text, targetDurationMs, voice, outputWavFile)
-            return@withContext fallback.copy(
-                usedFallback = true,
-                notice = "Kuota/API TTS eksternal bermasalah (${lastErr?.message ?: "error"}); otomatis beralih ke TTS Perangkat (${voice.label}).",
+            externalErrorNotice = "API TTS eksternal gagal (${lastErr?.message ?: "error"}); beralih ke Gemini Studio TTS (${voice.label})."
+        }
+
+        // Primary built-in neural voice via Firebase AI Logic (Gemini 3.8 Flash TTS)
+        val spec = resolveGeminiTtsVoiceAndStyle(voice, null)
+        val geminiOk = synthesizeWithGeminiTts(
+            text = text,
+            voiceName = spec.voiceName,
+            style = spec.style,
+            outputWavFile = outputWavFile,
+        )
+        if (geminiOk) {
+            val dur = readWavDurationMs(outputWavFile).coerceAtLeast(targetDurationMs)
+            return@withContext TtsSynthesisResult(
+                wavFile = outputWavFile,
+                usedFallback = externalErrorNotice != null,
+                providerLabel = "Gemini Studio TTS (${voice.label})",
+                durationMs = dur,
+                notice = externalErrorNotice,
             )
         }
 
-        synthesizeWithAndroidTts(text, targetDurationMs, voice, outputWavFile)
+        val fallback = synthesizeWithAndroidTts(text, targetDurationMs, voice, outputWavFile)
+        return@withContext if (externalErrorNotice != null && fallback.notice == null) {
+            fallback.copy(notice = externalErrorNotice)
+        } else {
+            fallback
+        }
     }
 
     private suspend fun synthesizeWithCustomVoiceProfile(
@@ -189,64 +260,91 @@ class ModularNarrationTtsAdapter(
         var clonedId = customVoice.elevenLabsClonedVoiceId
         var newlyClonedId: String? = null
 
-        val elevenLabsApiKey = config.activeTtsCreditKeys
-            .filter { it.platform.ttsProvider == TtsProviderOption.ELEVENLABS }
-            .maxByOrNull { it.credits }
-            ?.apiKey
-            ?: config.ttsApiKey.takeIf { config.ttsProvider == TtsProviderOption.ELEVENLABS && it.isNotBlank() }
-
-        // 1. Real neural voice cloning via ElevenLabs if user provided an ElevenLabs API key
-        if (!config.economyMode && !elevenLabsApiKey.isNullOrBlank()) {
-            val cloneAttempt = runCatching {
-                if (clonedId.isNullOrBlank()) {
-                    val sourceFile = File(customVoice.audioFilePath)
-                    if (sourceFile.exists() && sourceFile.length() > 44L) {
-                        clonedId = cloneVoiceOnElevenLabs(
-                            apiKey = elevenLabsApiKey,
-                            voiceName = "KisahLayar_${customVoice.label}",
-                            sampleWavFile = sourceFile,
-                        )
-                        newlyClonedId = clonedId
-                    }
-                }
-                val activeVoiceId = clonedId ?: throw IllegalStateException("ID kloning ElevenLabs kosong")
-                callExternalTtsApi(
-                    provider = TtsProviderOption.ELEVENLABS,
-                    endpoint = "https://api.elevenlabs.io/v1/text-to-speech/$activeVoiceId",
-                    apiKey = elevenLabsApiKey,
-                    voice = config.narrationVoice,
-                    text = text,
-                    tempAudioFile = File(outputWavFile.parentFile, "ext_${outputWavFile.nameWithoutExtension}.mp3"),
-                    outputWavFile = outputWavFile,
-                )
+        val elevenLabsKeys = buildList {
+            config.activeTtsCreditKeys
+                .filter { it.platform.ttsProvider == TtsProviderOption.ELEVENLABS && it.apiKey.isNotBlank() }
+                .sortedByDescending { it.credits }
+                .forEach { add(it.apiKey) }
+            if (config.ttsProvider == TtsProviderOption.ELEVENLABS && config.ttsApiKey.isNotBlank()) {
+                add(config.ttsApiKey)
             }
-            if (cloneAttempt.isSuccess && outputWavFile.exists() && outputWavFile.length() > 44L) {
-                val dur = readWavDurationMs(outputWavFile).coerceAtLeast(targetDurationMs)
-                return TtsSynthesisResult(
-                    wavFile = outputWavFile,
-                    usedFallback = false,
-                    providerLabel = "Kloning Suara ElevenLabs (${customVoice.label})",
-                    durationMs = dur,
-                    newlyClonedElevenLabsVoiceId = newlyClonedId,
-                )
-            } else {
-                Log.w(TAG, "ElevenLabs voice cloning failed, falling back to acoustic TTS profile", cloneAttempt.exceptionOrNull())
+        }.distinct()
+
+        // 1. Real neural voice cloning via ElevenLabs across all active ElevenLabs keys (even when economyMode is true)
+        var elevenLabsNotice: String? = null
+        if (elevenLabsKeys.isNotEmpty()) {
+            val cloneErrors = mutableListOf<String>()
+            for ((keyIdx, apiKey) in elevenLabsKeys.withIndex()) {
+                val perKeyCacheKey = "${customVoice.id}::${apiKey.takeLast(6)}"
+                var candidateVoiceId = cachedClonedElevenIdByProfileKey[perKeyCacheKey]
+                    ?: if (keyIdx == 0) clonedId else null
+
+                val attempt = runCatching {
+                    if (candidateVoiceId.isNullOrBlank()) {
+                        candidateVoiceId = findExistingElevenLabsVoiceId(apiKey, customVoice.label)
+                    }
+                    if (candidateVoiceId.isNullOrBlank()) {
+                        val sourceFile = File(customVoice.audioFilePath)
+                        if (sourceFile.exists() && sourceFile.length() > 44L) {
+                            candidateVoiceId = cloneVoiceOnElevenLabs(
+                                apiKey = apiKey,
+                                voiceName = "KisahLayar_${customVoice.label}",
+                                sampleWavFile = sourceFile,
+                            )
+                        }
+                    }
+                    val activeVoiceId = candidateVoiceId
+                        ?: throw IllegalStateException("ID suara ElevenLabs kosong")
+
+                    cachedClonedElevenIdByProfileKey[perKeyCacheKey] = activeVoiceId
+                    if (keyIdx == 0 && activeVoiceId != customVoice.elevenLabsClonedVoiceId) {
+                        newlyClonedId = activeVoiceId
+                    }
+
+                    callExternalTtsApi(
+                        provider = TtsProviderOption.ELEVENLABS,
+                        endpoint = "https://api.elevenlabs.io/v1/text-to-speech/$activeVoiceId",
+                        apiKey = apiKey,
+                        voice = config.narrationVoice,
+                        text = text,
+                        tempAudioFile = File(outputWavFile.parentFile, "ext_${outputWavFile.nameWithoutExtension}.mp3"),
+                        outputWavFile = outputWavFile,
+                    )
+                }
+                if (attempt.isSuccess && outputWavFile.exists() && outputWavFile.length() > 44L) {
+                    val dur = readWavDurationMs(outputWavFile).coerceAtLeast(targetDurationMs)
+                    return TtsSynthesisResult(
+                        wavFile = outputWavFile,
+                        usedFallback = false,
+                        providerLabel = "Kloning Suara ElevenLabs (${customVoice.label})",
+                        durationMs = dur,
+                        newlyClonedElevenLabsVoiceId = newlyClonedId,
+                    )
+                } else {
+                    val msg = attempt.exceptionOrNull()?.message ?: "HTTP error"
+                    cloneErrors.add("Kunci #${keyIdx + 1}: $msg")
+                    Log.w(TAG, "ElevenLabs custom cloning key #${keyIdx + 1} failed", attempt.exceptionOrNull())
+                }
+            }
+            if (cloneErrors.isNotEmpty()) {
+                elevenLabsNotice = "ElevenLabs (${cloneErrors.joinToString("; ")}); memakai Gemini Studio + Profil Akustik ${customVoice.label}."
             }
         }
 
-        // 2. Unified Voice-Matched Android TTS + Calibrated WSOLA Transfer (identical in Preview & Scene 1..N)
+        // 2. Unified Gemini 3.8 Flash TTS (or Android offline fallback) + F0 & 6-Band Spectral Envelope Transfer
         val synth = synthesizeCustomVoiceWithCalibratedTts(
             text = text,
             targetDurationMs = targetDurationMs,
             customVoice = customVoice,
             outputWavFile = outputWavFile,
             newlyClonedId = newlyClonedId,
+            extraNotice = elevenLabsNotice,
         )
         if (synth != null) {
             return synth
         }
 
-        // 3. Fallback when emulator/device has zero offline TTS engines
+        // 3. Fallback when device is offline and has zero offline TTS engines
         val sourceWav = File(customVoice.audioFilePath)
         if (sceneIndex == 0 && sourceWav.exists() && sourceWav.length() > 44L) {
             runCatching {
@@ -260,7 +358,7 @@ class ModularNarrationTtsAdapter(
                     usedFallback = true,
                     providerLabel = "Sambutan Suara Asli + Musik (${customVoice.label})",
                     durationMs = targetDurationMs,
-                    notice = "TTS teks perangkat tidak aktif; suara sambutan asli \"${customVoice.label}\" disisipkan di pembukaan (tambahkan kunci ElevenLabs untuk kloning narasi penuh).",
+                    notice = "TTS teks tidak aktif; suara sambutan asli \"${customVoice.label}\" disisipkan di pembukaan.",
                 )
             }
         }
@@ -271,7 +369,7 @@ class ModularNarrationTtsAdapter(
             usedFallback = true,
             providerLabel = "Mode Hemat (Tanpa TTS Offline)",
             durationMs = targetDurationMs,
-            notice = "Mesin TTS perangkat tidak tersedia untuk membacakan \"${customVoice.label}\"; pasang paket Bahasa Indonesia Google TTS atau tambahkan kunci ElevenLabs.",
+            notice = "Mesin TTS tidak tersedia untuk membacakan \"${customVoice.label}\"; periksa internet atau pasang Google TTS Bahasa Indonesia.",
         )
     }
 
@@ -281,70 +379,98 @@ class ModularNarrationTtsAdapter(
         customVoice: CustomVoiceEntry,
         outputWavFile: File,
         newlyClonedId: String? = null,
+        extraNotice: String? = null,
     ): TtsSynthesisResult? {
         val baseVoice = if (customVoice.preferMale) {
             NarrationVoiceOption.NARATOR_WIBAWA
         } else {
             NarrationVoiceOption.KISAH_HANGAT
         }
-        val profileKey = "custom_${customVoice.id}_${customVoice.preferMale}"
-        val pace = customVoice.speechPaceFactor.coerceIn(0.82f, 1.15f)
+        val spec = resolveGeminiTtsVoiceAndStyle(baseVoice, customVoice)
+        val geminiSuccess = synthesizeWithGeminiTts(
+            text = text,
+            voiceName = spec.voiceName,
+            style = spec.style,
+            outputWavFile = outputWavFile,
+        )
 
-        var outcome = withTimeoutOrNull(18_000L) {
-            runAndroidTtsToFile(
-                text = text,
-                voiceOption = baseVoice,
-                outputFile = outputWavFile,
-                speechRateOverride = pace,
-                neutralPitch = true,
-                allowVoiceOverride = true,
-                voicePinKey = profileKey,
-            )
-        } ?: AndroidTtsSynthOutcome(success = false, matchedNativeGender = false)
+        var usedGemini = geminiSuccess && outputWavFile.exists() && outputWavFile.length() > 44L
+        var outcome = AndroidTtsSynthOutcome(
+            success = usedGemini,
+            matchedNativeGender = true,
+            chosenVoiceName = if (usedGemini) "gemini_${spec.voiceName}" else null,
+        )
 
-        if (!outcome.success || !outputWavFile.exists() || outputWavFile.length() <= 44L) {
-            outcome = withTimeoutOrNull(14_000L) {
+        if (!usedGemini) {
+            val profileKey = "custom_${customVoice.id}_${customVoice.preferMale}"
+            val pace = customVoice.speechPaceFactor.coerceIn(0.84f, 1.14f)
+
+            outcome = withTimeoutOrNull(18_000L) {
                 runAndroidTtsToFile(
                     text = text,
                     voiceOption = baseVoice,
                     outputFile = outputWavFile,
                     speechRateOverride = pace,
                     neutralPitch = true,
-                    allowVoiceOverride = false,
-                    voicePinKey = "${profileKey}_default",
+                    allowVoiceOverride = true,
+                    voicePinKey = profileKey,
                 )
             } ?: AndroidTtsSynthOutcome(success = false, matchedNativeGender = false)
+
+            if (!outcome.success || !outputWavFile.exists() || outputWavFile.length() <= 44L) {
+                outcome = withTimeoutOrNull(14_000L) {
+                    runAndroidTtsToFile(
+                        text = text,
+                        voiceOption = baseVoice,
+                        outputFile = outputWavFile,
+                        speechRateOverride = pace,
+                        neutralPitch = true,
+                        allowVoiceOverride = false,
+                        voicePinKey = "${profileKey}_default",
+                    )
+                } ?: AndroidTtsSynthOutcome(success = false, matchedNativeGender = false)
+            }
         }
 
         if (!outcome.success || !outputWavFile.exists() || outputWavFile.length() <= 44L) {
             return null
         }
 
-        // Calibrate base TTS F0 ONCE per actual Android voice engine signature so Preview and every scene get identical shiftFactor
+        // Calibrate base TTS F0 ONCE per engine/voice signature so Tes Baca and every scene get identical shiftFactor
         val f0CacheKey = "${outcome.chosenVoiceName ?: "default"}_${outcome.matchedNativeGender}_${customVoice.preferMale}"
         val baseTtsF0 = calibratedBaseF0ByVoice.getOrPut(f0CacheKey) {
             val rawMeasured = estimateMedianF0Hz(outputWavFile)
             val plausibleRange = if (outcome.matchedNativeGender && customVoice.preferMale) {
                 85f..175f
             } else {
-                170f..265f
+                170f..290f
             }
             if (rawMeasured != null && rawMeasured in plausibleRange) {
                 rawMeasured
             } else {
-                if (outcome.matchedNativeGender && customVoice.preferMale) 128f else 210f
+                if (outcome.matchedNativeGender && customVoice.preferMale) 128f else 220f
             }
         }
 
         val targetF0 = if (customVoice.preferMale) {
-            customVoice.medianF0Hz.coerceIn(95f, 170f)
+            customVoice.medianF0Hz.coerceIn(90f, 175f)
         } else {
-            customVoice.medianF0Hz.coerceIn(180f, 265f)
+            customVoice.medianF0Hz.coerceIn(175f, 295f)
         }
-        val shiftFactor = if (outcome.matchedNativeGender) {
-            (targetF0 / baseTtsF0).coerceIn(0.88f, 1.16f)
+        val shiftFactor = when {
+            usedGemini -> (targetF0 / baseTtsF0).coerceIn(0.84f, 1.22f)
+            outcome.matchedNativeGender -> (targetF0 / baseTtsF0).coerceIn(0.82f, 1.26f)
+            else -> (targetF0 / baseTtsF0).coerceIn(0.68f, 1.32f)
+        }
+
+        val refFile = File(customVoice.audioFilePath)
+        val targetEnvelope = if (refFile.exists() && refFile.length() > 44L) {
+            val envKey = "${refFile.absolutePath}:${refFile.length()}"
+            cachedSpectralEnvelopeByKey.getOrPut(envKey) {
+                computeSixBandSpectralEnvelopeFromFile(refFile)
+            }
         } else {
-            (targetF0 / baseTtsF0).coerceIn(0.68f, 1.25f)
+            null
         }
 
         runCatching {
@@ -352,16 +478,19 @@ class ModularNarrationTtsAdapter(
                 wavFile = outputWavFile,
                 shiftFactor = shiftFactor,
                 warmthScore = customVoice.warmthScore,
+                targetSpectralEnvelope = targetEnvelope,
             )
         }.onFailure { err ->
             Log.w(TAG, "Custom voice acoustic transfer failed, keeping clean TTS WAV", err)
         }
         val dur = readWavDurationMs(outputWavFile).coerceAtLeast(targetDurationMs)
+        val engineTag = if (usedGemini) "Suara Studio Gemini + Profil" else "Narasi Suara Kiriman"
         return TtsSynthesisResult(
             wavFile = outputWavFile,
-            usedFallback = false,
-            providerLabel = "Narasi Suara Kiriman (${customVoice.label} • ${targetF0.roundToInt()} Hz)",
+            usedFallback = !usedGemini,
+            providerLabel = "$engineTag (${customVoice.label} • ${targetF0.roundToInt()} Hz)",
             durationMs = dur,
+            notice = extraNotice,
             newlyClonedElevenLabsVoiceId = newlyClonedId,
         )
     }
@@ -446,14 +575,22 @@ class ModularNarrationTtsAdapter(
         previewJob = previewScope.launch {
             val previewDir = File(context.cacheDir, "audio").apply { if (!exists()) mkdirs() }
             val previewWav = File(previewDir, "preview_${voice.id}.wav")
-            val result = synthesizeWithAndroidTts(
+            val spec = resolveGeminiTtsVoiceAndStyle(voice, null)
+            val geminiOk = synthesizeWithGeminiTts(
                 text = sampleText,
-                targetDurationMs = 1800L,
-                voice = voice,
+                voiceName = spec.voiceName,
+                style = spec.style,
                 outputWavFile = previewWav,
             )
-            if (result.providerLabel.startsWith("Mode Hemat") || !previewWav.exists() || previewWav.length() <= 44L) {
-                // Fallback direct speak if device TTS cannot synthesize to file
+            if (!geminiOk) {
+                synthesizeWithAndroidTts(
+                    text = sampleText,
+                    targetDurationMs = 1800L,
+                    voice = voice,
+                    outputWavFile = previewWav,
+                )
+            }
+            if (!previewWav.exists() || previewWav.length() <= 44L) {
                 withContext(Dispatchers.Main) {
                     speakDirectPreviewFallback(voice, sampleText)
                 }
@@ -549,17 +686,147 @@ class ModularNarrationTtsAdapter(
         previewTts = null
     }
 
+    @OptIn(PublicPreviewAPI::class)
+    private fun getOrCreateGeminiTtsModel(modelName: String, voiceName: String): GenerativeModel {
+        val key = "$modelName:$voiceName"
+        return geminiTtsModelCache.getOrPut(key) {
+            Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+                modelName = modelName,
+                generationConfig = generationConfig {
+                    responseModalities = listOf(ResponseModality.AUDIO)
+                    speechConfig = SpeechConfig(
+                        voice = GeminiVoice(voiceName),
+                        languageCode = "id-ID",
+                    )
+                },
+            )
+        }
+    }
+
+    private fun isTransientGeminiTtsFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) return true
+        if (e is ServerException) {
+            val msg = e.message.orEmpty().lowercase()
+            if ("app check" in msg || NON_TRANSIENT_TTS_HTTP_REGEX.containsMatchIn(msg)) return false
+            return TRANSIENT_TTS_HTTP_REGEX.containsMatchIn(msg) ||
+                TRANSIENT_TTS_PHRASES.any { it in msg }
+        }
+        return false
+    }
+
+    @OptIn(PublicPreviewAPI::class)
+    private suspend fun synthesizeWithGeminiTts(
+        text: String,
+        voiceName: String,
+        style: String,
+        outputWavFile: File,
+    ): Boolean {
+        val cleanText = text.trim().replace('[', '(').replace(']', ')')
+        if (cleanText.isBlank()) return false
+
+        val prompt = content {
+            text(cleanText, SpeechMetadata(speaker = null, style = style))
+        }
+
+        val audioBytes: ByteArray? = try {
+            val primaryModel = getOrCreateGeminiTtsModel(GEMINI_TTS_PRIMARY_MODEL, voiceName)
+            val response = try {
+                withTimeout(GEMINI_TTS_TIMEOUT_MS) { primaryModel.generateContent(prompt) }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "Gemini primary TTS timed out, failing over to lite TTS", e)
+                val fallbackModel = getOrCreateGeminiTtsModel(GEMINI_TTS_FALLBACK_MODEL, voiceName)
+                withTimeout(GEMINI_TTS_TIMEOUT_MS) { fallbackModel.generateContent(prompt) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isTransientGeminiTtsFailure(e)) throw e
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "Gemini primary TTS transient failure, failing over to lite TTS", e)
+                val fallbackModel = getOrCreateGeminiTtsModel(GEMINI_TTS_FALLBACK_MODEL, voiceName)
+                withTimeout(GEMINI_TTS_TIMEOUT_MS) { fallbackModel.generateContent(prompt) }
+            }
+
+            response.candidates.firstOrNull()?.content?.parts
+                ?.filterIsInstance<InlineDataPart>()
+                ?.firstOrNull { it.mimeType.startsWith("audio/") && it.inlineData.size > 44 }
+                ?.inlineData
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Gemini 3.8 TTS unavailable, falling back to device TTS: ${e.message}")
+            null
+        }
+
+        if (audioBytes == null || audioBytes.size <= 44) return false
+        val tempRaw = File(outputWavFile.parentFile, "gemraw_${outputWavFile.nameWithoutExtension}.wav")
+        return runCatching {
+            tempRaw.writeBytes(audioBytes)
+            convertAudioFileToNormalizedWav(tempRaw, outputWavFile)
+            outputWavFile.exists() && outputWavFile.length() > 44L
+        }.getOrElse { err ->
+            Log.w(TAG, "Failed normalizing Gemini TTS WAV", err)
+            false
+        }.also {
+            runCatching { tempRaw.delete() }
+        }
+    }
+
+    private fun findExistingElevenLabsVoiceId(apiKey: String, label: String): String? {
+        val req = Request.Builder()
+            .url("https://api.elevenlabs.io/v1/voices")
+            .addHeader("xi-api-key", apiKey)
+            .get()
+            .build()
+        return runCatching {
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val json = JSONObject(resp.body?.string().orEmpty())
+                val arr = json.optJSONArray("voices") ?: return@use null
+                val targetExact = "kisahlayar_$label".lowercase().trim()
+                val targetLabel = label.lowercase().trim()
+                var fallbackPartial: String? = null
+                for (i in 0 until arr.length()) {
+                    val v = arr.optJSONObject(i) ?: continue
+                    val name = v.optString("name", "").lowercase().trim()
+                    val vid = v.optString("voice_id", "")
+                    if (vid.isBlank()) continue
+                    if (name == targetExact || name == targetLabel) return@use vid
+                    if (fallbackPartial == null && targetLabel.length >= 4 && targetLabel in name) {
+                        fallbackPartial = vid
+                    }
+                }
+                fallbackPartial
+            }
+        }.getOrNull()
+    }
+
+    private fun parseElevenLabsErrorMessage(rawBody: String, httpCode: Int): String {
+        val parsed = runCatching {
+            val obj = JSONObject(rawBody)
+            val detail = obj.opt("detail")
+            when (detail) {
+                is JSONObject -> detail.optString("message").ifBlank { detail.optString("status") }
+                is String -> detail
+                else -> obj.optString("message")
+            }
+        }.getOrNull().orEmpty().trim()
+        return if (parsed.isNotBlank()) "HTTP $httpCode ($parsed)" else "HTTP $httpCode"
+    }
+
     private fun cloneVoiceOnElevenLabs(
         apiKey: String,
         voiceName: String,
         sampleWavFile: File,
     ): String {
-        val wavMedia = "audio/wav".toMediaType()
+        val isWav = sampleWavFile.extension.equals("wav", ignoreCase = true)
+        val mediaType = (if (isWav) "audio/wav" else "audio/mpeg").toMediaType()
+        val uploadName = if (isWav) "sample.wav" else "sample.mp3"
         val body = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
             .addFormDataPart("name", voiceName.take(40))
             .addFormDataPart("description", "Suara narasi kiriman KisahLayar")
-            .addFormDataPart("files", sampleWavFile.name, sampleWavFile.asRequestBody(wavMedia))
+            .addFormDataPart("files", uploadName, sampleWavFile.asRequestBody(mediaType))
             .build()
         val req = Request.Builder()
             .url("https://api.elevenlabs.io/v1/voices/add")
@@ -567,10 +834,10 @@ class ModularNarrationTtsAdapter(
             .post(body)
             .build()
         httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                throw IllegalStateException("ElevenLabs clone HTTP ${resp.code}")
-            }
             val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw IllegalStateException(parseElevenLabsErrorMessage(raw, resp.code))
+            }
             val json = JSONObject(raw)
             val id = json.optString("voice_id", "")
             if (id.isBlank()) throw IllegalStateException("voice_id tidak ditemukan")
@@ -597,6 +864,13 @@ class ModularNarrationTtsAdapter(
                 JSONObject().apply {
                     put("text", text)
                     put("model_id", "eleven_multilingual_v2")
+                    put(
+                        "voice_settings",
+                        JSONObject().apply {
+                            put("stability", 0.45)
+                            put("similarity_boost", 0.88)
+                        },
+                    )
                 }.toString()
             }
             TtsProviderOption.OPENAI_COMPATIBLE,
@@ -615,6 +889,10 @@ class ModularNarrationTtsAdapter(
         val request = requestBuilder.post(bodyJson.toRequestBody(jsonMedia)).build()
         httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
+                val errBody = response.body?.string().orEmpty()
+                if (provider == TtsProviderOption.ELEVENLABS) {
+                    throw IllegalStateException(parseElevenLabsErrorMessage(errBody, response.code))
+                }
                 throw IllegalStateException("HTTP ${response.code}")
             }
             val bytes = response.body?.bytes()
@@ -867,6 +1145,7 @@ class ModularNarrationTtsAdapter(
         wavFile: File,
         shiftFactor: Float,
         warmthScore: Float,
+        targetSpectralEnvelope: FloatArray? = null,
     ) {
         if (!wavFile.exists() || wavFile.length() <= 44L) return
         val (mono, sampleRate) = readWavMonoFloats(wavFile) ?: return
@@ -879,23 +1158,46 @@ class ModularNarrationTtsAdapter(
             mono
         }
 
-        val outBytes = ByteArray(pitched.size * 2)
-        val outBb = ByteBuffer.wrap(outBytes).order(ByteOrder.LITTLE_ENDIAN)
-        var warmState = 0f
-        var prevSample = 0f
-        val warmMix = ((warmthScore - 0.5f) * 0.42f).coerceIn(-0.18f, 0.28f)
-        for (i in pitched.indices) {
-            val s = pitched[i]
-            warmState = warmState * 0.80f + s * 0.20f
-            val highDetail = s - prevSample
-            prevSample = s
-            val shaped = if (warmMix >= 0f) {
-                s * (1f - warmMix * 0.4f) + warmState * warmMix
-            } else {
-                s + highDetail * (-warmMix * 0.55f)
+        val eqShaped = if (targetSpectralEnvelope != null && targetSpectralEnvelope.size == SPECTRAL_BAND_CENTERS_HZ.size) {
+            val synthEnv = computeSixBandSpectralEnvelope(pitched, sampleRate)
+            applySixBandSpectralMatch(
+                samples = pitched,
+                sampleRate = sampleRate,
+                synthEnvelope = synthEnv,
+                targetEnvelope = targetSpectralEnvelope,
+            )
+        } else {
+            val res = FloatArray(pitched.size)
+            var warmState = 0f
+            var prevSample = 0f
+            val warmMix = ((warmthScore - 0.5f) * 0.42f).coerceIn(-0.18f, 0.28f)
+            for (i in pitched.indices) {
+                val s = pitched[i]
+                warmState = warmState * 0.80f + s * 0.20f
+                val highDetail = s - prevSample
+                prevSample = s
+                res[i] = if (warmMix >= 0f) {
+                    s * (1f - warmMix * 0.4f) + warmState * warmMix
+                } else {
+                    s + highDetail * (-warmMix * 0.55f)
+                }
             }
+            res
+        }
+
+        // Prevent clipping after EQ/WSOLA
+        var peak = 1f
+        for (s in eqShaped) {
+            val a = abs(s)
+            if (a > peak) peak = a
+        }
+        val normScale = if (peak > 30500f) (30500f / peak) else 1f
+        val outBytes = ByteArray(eqShaped.size * 2)
+        val outBb = ByteBuffer.wrap(outBytes).order(ByteOrder.LITTLE_ENDIAN)
+        for (i in eqShaped.indices) {
             outBb.putShort(
-                shaped.roundToInt()
+                (eqShaped[i] * normScale)
+                    .roundToInt()
                     .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                     .toShort()
             )
@@ -993,6 +1295,211 @@ class ModularNarrationTtsAdapter(
     }
 
     companion object {
+        private val SPECTRAL_BAND_CENTERS_HZ = floatArrayOf(180f, 420f, 900f, 1800f, 3400f, 5600f)
+
+        fun resolveGeminiTtsVoiceAndStyle(
+            voice: NarrationVoiceOption,
+            customVoice: CustomVoiceEntry?,
+        ): GeminiTtsVoiceSpec {
+            if (customVoice != null) {
+                return when (customVoice.id) {
+                    "bundled_salma_1" -> GeminiTtsVoiceSpec(
+                        voiceName = "Sulafat",
+                        style = "warm, friendly, natural Indonesian female storyteller",
+                    )
+                    "bundled_salma_2" -> GeminiTtsVoiceSpec(
+                        voiceName = "Laomedeia",
+                        style = "bright, cheerful, upbeat, expressive young Indonesian female narrator",
+                    )
+                    "bundled_salma_3" -> GeminiTtsVoiceSpec(
+                        voiceName = "Achernar",
+                        style = "soft, gentle, soothing, calm Indonesian female narrator",
+                    )
+                    "bundled_suara_sambutan" -> GeminiTtsVoiceSpec(
+                        voiceName = "Callirrhoe",
+                        style = "welcoming, warm, conversational Indonesian female narrator",
+                    )
+                    "bundled_perawi_griyo" -> GeminiTtsVoiceSpec(
+                        voiceName = "Gacrux",
+                        style = "calm, mature, poised Indonesian female storyteller",
+                    )
+                    "bundled_suaraku_utama" -> GeminiTtsVoiceSpec(
+                        voiceName = "Achird",
+                        style = "warm, natural, friendly Indonesian male narrator",
+                    )
+                    "bundled_suaramu_hangat" -> GeminiTtsVoiceSpec(
+                        voiceName = "Umbriel",
+                        style = "relaxed, warm, sincere Indonesian male storyteller",
+                    )
+                    "bundled_suarami_mantap" -> GeminiTtsVoiceSpec(
+                        voiceName = "Alnilam",
+                        style = "firm, confident, clear Indonesian male narrator",
+                    )
+                    "bundled_susrasu_wibawa" -> GeminiTtsVoiceSpec(
+                        voiceName = "Charon",
+                        style = "authoritative, deep, informative Indonesian historical narrator",
+                    )
+                    "bundled_suaraku_studio_1" -> GeminiTtsVoiceSpec(
+                        voiceName = "Iapetus",
+                        style = "clear, articulate studio Indonesian male narrator",
+                    )
+                    "bundled_suaraku_studio_2" -> GeminiTtsVoiceSpec(
+                        voiceName = "Schedar",
+                        style = "even, steady, measured Indonesian male narrator",
+                    )
+                    "bundled_suaraku_studio_3" -> GeminiTtsVoiceSpec(
+                        voiceName = "Orus",
+                        style = "resonant, firm Indonesian male storyteller",
+                    )
+                    else -> if (customVoice.preferMale) {
+                        val vName = if (customVoice.medianF0Hz < 125f) "Charon" else "Achird"
+                        GeminiTtsVoiceSpec(
+                            voiceName = vName,
+                            style = "natural, clear, expressive Indonesian male narrator",
+                        )
+                    } else {
+                        val vName = when {
+                            customVoice.warmthScore < 0.46f -> "Zephyr"
+                            customVoice.warmthScore > 0.62f -> "Sulafat"
+                            else -> "Laomedeia"
+                        }
+                        GeminiTtsVoiceSpec(
+                            voiceName = vName,
+                            style = "natural, clear, expressive Indonesian female narrator",
+                        )
+                    }
+                }
+            }
+
+            return when (voice) {
+                NarrationVoiceOption.NARATOR_WIBAWA -> GeminiTtsVoiceSpec("Charon", "authoritative, deep, resonant Indonesian historical narrator")
+                NarrationVoiceOption.DALANG_EPIK -> GeminiTtsVoiceSpec("Orus", "dramatic, solemn, epic Indonesian storyteller")
+                NarrationVoiceOption.PANGLIMA_TEGAS -> GeminiTtsVoiceSpec("Alnilam", "firm, bold, energetic Indonesian commander narrator")
+                NarrationVoiceOption.PRIA_DOKUMENTER -> GeminiTtsVoiceSpec("Iapetus", "clear, crisp documentary TV Indonesian male presenter")
+                NarrationVoiceOption.PEMUDA_PETUALANG -> GeminiTtsVoiceSpec("Puck", "upbeat, lively, adventurous young Indonesian male narrator")
+                NarrationVoiceOption.TETUA_BIJAK -> GeminiTtsVoiceSpec("Charon", "slow, wise, deep elderly Indonesian storyteller")
+                NarrationVoiceOption.RAJA_KERATON -> GeminiTtsVoiceSpec("Schedar", "dignified, regal, calm royal Indonesian narrator")
+                NarrationVoiceOption.PENCERITA_SERU -> GeminiTtsVoiceSpec("Fenrir", "excitable, enthusiastic, dynamic Indonesian male narrator")
+                NarrationVoiceOption.KISAH_HANGAT -> GeminiTtsVoiceSpec("Sulafat", "warm, gentle, expressive Indonesian female narrator")
+                NarrationVoiceOption.PENUTUR_MUDA -> GeminiTtsVoiceSpec("Laomedeia", "bright, cheerful, dynamic young Indonesian female narrator")
+                NarrationVoiceOption.PUITIS_SENJA -> GeminiTtsVoiceSpec("Vindemiatrix", "soft, poetic, emotional, unhurried Indonesian female narrator")
+                NarrationVoiceOption.ARSIP_DOKUMENTER -> GeminiTtsVoiceSpec("Kore", "firm, clear, neutral archival documentary Indonesian female narrator")
+                NarrationVoiceOption.PUTRI_DONGENG -> GeminiTtsVoiceSpec("Leda", "youthful, melodious, charming Indonesian fairytale female narrator")
+                NarrationVoiceOption.IBU_BIJAK -> GeminiTtsVoiceSpec("Achernar", "soft, mature, comforting Indonesian motherly narrator")
+            }
+        }
+
+        private fun computeSixBandSpectralEnvelopeFromFile(wavFile: File): FloatArray {
+            val (mono, sampleRate) = readWavMonoFloats(wavFile)
+                ?: return FloatArray(SPECTRAL_BAND_CENTERS_HZ.size) { 1f / SPECTRAL_BAND_CENTERS_HZ.size }
+            return computeSixBandSpectralEnvelope(mono, sampleRate)
+        }
+
+        fun computeSixBandSpectralEnvelope(samples: FloatArray, sampleRate: Int): FloatArray {
+            val bandCount = SPECTRAL_BAND_CENTERS_HZ.size
+            if (samples.isEmpty() || sampleRate <= 0) {
+                return FloatArray(bandCount) { 1f / bandCount }
+            }
+            val analyzeLen = samples.size.coerceAtMost(sampleRate * 12)
+            val energies = DoubleArray(bandCount)
+            val q = 1.6
+
+            for (b in 0 until bandCount) {
+                val fc = SPECTRAL_BAND_CENTERS_HZ[b].toDouble().coerceAtMost(sampleRate * 0.42)
+                val w0 = 2.0 * PI * fc / sampleRate.toDouble()
+                val sinW = sin(w0)
+                val cosW = cos(w0)
+                val alpha = sinW / (2.0 * q)
+                val b0 = alpha
+                val b1 = 0.0
+                val b2 = -alpha
+                val a0 = 1.0 + alpha
+                val a1 = -2.0 * cosW
+                val a2 = 1.0 - alpha
+                val nb0 = b0 / a0
+                val nb1 = b1 / a0
+                val nb2 = b2 / a0
+                val na1 = a1 / a0
+                val na2 = a2 / a0
+
+                var x1 = 0.0
+                var x2 = 0.0
+                var y1 = 0.0
+                var y2 = 0.0
+                var acc = 1e-6
+                for (i in 0 until analyzeLen) {
+                    val x = samples[i].toDouble()
+                    val y = nb0 * x + nb1 * x1 + nb2 * x2 - na1 * y1 - na2 * y2
+                    x2 = x1
+                    x1 = x
+                    y2 = y1
+                    y1 = y
+                    acc += y * y
+                }
+                energies[b] = acc / analyzeLen.toDouble()
+            }
+
+            val total = energies.sum().coerceAtLeast(1e-6)
+            return FloatArray(bandCount) { idx -> (energies[idx] / total).toFloat() }
+        }
+
+        fun applySixBandSpectralMatch(
+            samples: FloatArray,
+            sampleRate: Int,
+            synthEnvelope: FloatArray,
+            targetEnvelope: FloatArray,
+        ): FloatArray {
+            val bandCount = SPECTRAL_BAND_CENTERS_HZ.size
+            if (samples.isEmpty() || synthEnvelope.size != bandCount || targetEnvelope.size != bandCount) {
+                return samples
+            }
+            val rawDb = FloatArray(bandCount) { b ->
+                val ratio = ((targetEnvelope[b] + 1e-4f) / (synthEnvelope[b] + 1e-4f)).toDouble()
+                (10.0 * log10(ratio)).toFloat().coerceIn(-4.5f, 4.5f)
+            }
+            val meanDb = rawDb.average().toFloat()
+            val work = samples.copyOf()
+            val q = 1.4
+
+            for (b in 0 until bandCount) {
+                val dbGain = (rawDb[b] - meanDb).coerceIn(-4.5f, 4.5f)
+                if (abs(dbGain) < 0.35f) continue
+                val fc = SPECTRAL_BAND_CENTERS_HZ[b].toDouble().coerceAtMost(sampleRate * 0.42)
+                val amp = 10.0.pow(dbGain.toDouble() / 40.0)
+                val w0 = 2.0 * PI * fc / sampleRate.toDouble()
+                val sinW = sin(w0)
+                val cosW = cos(w0)
+                val alpha = sinW / (2.0 * q)
+                val b0 = 1.0 + alpha * amp
+                val b1 = -2.0 * cosW
+                val b2 = 1.0 - alpha * amp
+                val a0 = 1.0 + alpha / amp
+                val a1 = -2.0 * cosW
+                val a2 = 1.0 - alpha / amp
+
+                val nb0 = b0 / a0
+                val nb1 = b1 / a0
+                val nb2 = b2 / a0
+                val na1 = a1 / a0
+                val na2 = a2 / a0
+
+                var x1 = 0.0
+                var x2 = 0.0
+                var y1 = 0.0
+                var y2 = 0.0
+                for (i in work.indices) {
+                    val x = work[i].toDouble()
+                    val y = nb0 * x + nb1 * x1 + nb2 * x2 - na1 * y1 - na2 * y2
+                    x2 = x1
+                    x1 = x
+                    y2 = y1
+                    y1 = y
+                    work[i] = y.toFloat()
+                }
+            }
+            return work
+        }
+
         fun isExplicitMaleVoiceDescriptor(rawDescriptor: String): Boolean {
             val descriptor = rawDescriptor.lowercase()
             if ("female" in descriptor || "smtf" in descriptor || "woman" in descriptor) return false

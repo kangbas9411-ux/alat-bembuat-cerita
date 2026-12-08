@@ -62,18 +62,18 @@ const BUILTIN_VOICES = [
 ];
 
 const BUNDLED_CUSTOM_VOICES = [
-  { id: "bundled_suaraku_utama", label: "Suara Kang Bas (Utama)", dataUrl: "./assets/voices/suaraku_utama.mp3", preferMale: true, pitch: 0.76, rate: 0.97, medianF0Hz: 126, bundled: true },
-  { id: "bundled_suaramu_hangat", label: "Suara Kang Bas (Hangat)", dataUrl: "./assets/voices/suaramu_hangat.mp3", preferMale: true, pitch: 0.84, rate: 0.94, medianF0Hz: 132, bundled: true },
-  { id: "bundled_suarami_mantap", label: "Suara Kang Bas (Mantap)", dataUrl: "./assets/voices/suarami_mantap.mp3", preferMale: true, pitch: 0.70, rate: 0.99, medianF0Hz: 122, bundled: true },
-  { id: "bundled_susrasu_wibawa", label: "Suara Kang Bas (Wibawa)", dataUrl: "./assets/voices/susrasu_wibawa.mp3", preferMale: true, pitch: 0.64, rate: 0.91, medianF0Hz: 118, bundled: true },
-  { id: "bundled_suara_sambutan", label: "Suara Sambutan Kang Bas", dataUrl: "./assets/voices/suara_sambutan.mp3", preferMale: false, pitch: 1.18, rate: 0.97, medianF0Hz: 196, bundled: true },
-  { id: "bundled_perawi_griyo", label: "Perawi Griyo Kang Bas", dataUrl: "./assets/voices/perawi_griyo.mp3", preferMale: false, pitch: 1.24, rate: 0.95, medianF0Hz: 204, bundled: true },
-  { id: "bundled_salma_1", label: "Salma 1 (Ramah)", dataUrl: "./assets/voices/salma_1.mp3", preferMale: false, pitch: 1.30, rate: 1.0, medianF0Hz: 222, bundled: true },
-  { id: "bundled_salma_2", label: "Salma 2 (Ceria)", dataUrl: "./assets/voices/salma_2.mp3", preferMale: false, pitch: 1.40, rate: 1.05, medianF0Hz: 228, bundled: true },
-  { id: "bundled_salma_3", label: "Salma 3 (Lembut)", dataUrl: "./assets/voices/salma_3.mp3", preferMale: false, pitch: 1.22, rate: 0.93, medianF0Hz: 214, bundled: true },
-  { id: "bundled_suaraku_studio_1", label: "Suaraku Studio 1", dataUrl: "./assets/voices/suaraku_studio_1.wav", preferMale: true, pitch: 0.74, rate: 0.98, medianF0Hz: 125, bundled: true },
-  { id: "bundled_suaraku_studio_2", label: "Suaraku Studio 2", dataUrl: "./assets/voices/suaraku_studio_2.wav", preferMale: true, pitch: 0.80, rate: 0.96, medianF0Hz: 128, bundled: true },
-  { id: "bundled_suaraku_studio_3", label: "Suaraku Studio 3", dataUrl: "./assets/voices/suaraku_studio_3.wav", preferMale: true, pitch: 0.68, rate: 0.93, medianF0Hz: 124, bundled: true },
+  { id: "bundled_suaraku_utama", label: "Suara Kang Bas (Utama)", dataUrl: "./assets/voices/suaraku_utama.mp3", preferMale: true, pitch: 0.80, rate: 0.97, medianF0Hz: 150, fallbackElevenId: "TxGEqnHWrfWFTfGW9XjX", bundled: true },
+  { id: "bundled_suaramu_hangat", label: "Suara Kang Bas (Hangat)", dataUrl: "./assets/voices/suaramu_hangat.mp3", preferMale: true, pitch: 0.86, rate: 0.94, medianF0Hz: 132, fallbackElevenId: "ErXwobaYiN019PkySvjV", bundled: true },
+  { id: "bundled_suarami_mantap", label: "Suara Kang Bas (Mantap)", dataUrl: "./assets/voices/suarami_mantap.mp3", preferMale: true, pitch: 0.72, rate: 0.99, medianF0Hz: 122, fallbackElevenId: "pNInz6obpgDQGcFmaJgB", bundled: true },
+  { id: "bundled_susrasu_wibawa", label: "Suara Kang Bas (Wibawa)", dataUrl: "./assets/voices/susrasu_wibawa.mp3", preferMale: true, pitch: 0.66, rate: 0.91, medianF0Hz: 118, fallbackElevenId: "onwK4e9ZLuTAKqWW03F9", bundled: true },
+  { id: "bundled_suara_sambutan", label: "Suara Sambutan Kang Bas", dataUrl: "./assets/voices/suara_sambutan.mp3", preferMale: false, pitch: 1.24, rate: 0.97, medianF0Hz: 239, fallbackElevenId: "21m00Tcm4TlvDq8ikWAM", bundled: true },
+  { id: "bundled_perawi_griyo", label: "Perawi Griyo Kang Bas", dataUrl: "./assets/voices/perawi_griyo.mp3", preferMale: false, pitch: 1.20, rate: 0.95, medianF0Hz: 213, fallbackElevenId: "ThT5KcBeYPX3keUQqHPh", bundled: true },
+  { id: "bundled_salma_1", label: "Salma 1 (Ramah)", dataUrl: "./assets/voices/salma_1.mp3", preferMale: false, pitch: 1.38, rate: 1.0, medianF0Hz: 280, fallbackElevenId: "EXAVITQu4vr4xnSDxMaL", bundled: true },
+  { id: "bundled_salma_2", label: "Salma 2 (Ceria)", dataUrl: "./assets/voices/salma_2.mp3", preferMale: false, pitch: 1.46, rate: 1.05, medianF0Hz: 281, fallbackElevenId: "jBpfuIE2acCO8z3wKNLl", bundled: true },
+  { id: "bundled_salma_3", label: "Salma 3 (Lembut)", dataUrl: "./assets/voices/salma_3.mp3", preferMale: false, pitch: 1.32, rate: 0.93, medianF0Hz: 280, fallbackElevenId: "MF3mGyEYCl7XYWbV9V6O", bundled: true },
+  { id: "bundled_suaraku_studio_1", label: "Suaraku Studio 1", dataUrl: "./assets/voices/suaraku_studio_1.wav", preferMale: true, pitch: 0.76, rate: 0.98, medianF0Hz: 125, fallbackElevenId: "yoZ06aMxZJJ28mfd3POQ", bundled: true },
+  { id: "bundled_suaraku_studio_2", label: "Suaraku Studio 2", dataUrl: "./assets/voices/suaraku_studio_2.wav", preferMale: true, pitch: 0.82, rate: 0.96, medianF0Hz: 128, fallbackElevenId: "VR6AewLTigWG4xSOukaG", bundled: true },
+  { id: "bundled_suaraku_studio_3", label: "Suaraku Studio 3", dataUrl: "./assets/voices/suaraku_studio_3.wav", preferMale: true, pitch: 0.70, rate: 0.93, medianF0Hz: 124, fallbackElevenId: "ODq5zmih8GrVes37Dizd", bundled: true },
 ];
 
 const MUSIC_MOODS = [
@@ -135,6 +135,8 @@ const DEFAULT_APP_CONFIG = {
   disabledQuickTools: [],
 };
 
+const SAVED_UPLOADED_VOICES = loadLocal("kl_uploaded_custom_voices", []);
+
 const state = {
   activeTab: "video",
   activeQuickTool: null,
@@ -142,10 +144,13 @@ const state = {
   selectedTemplateId: "sinematik",
   selectedVoiceId: loadLocal("kl_selected_voice_id", "NARATOR_WIBAWA"),
   selectedCustomVoiceId: loadLocal("kl_selected_custom_voice_id", "bundled_suaraku_utama"),
-  customVoices: BUNDLED_CUSTOM_VOICES.map((v) => ({
-    ...v,
-    elevenLabsVoiceId: SAVED_CLONED_ELEVEN_IDS[v.id] || v.elevenLabsVoiceId || null,
-  })), // { id, label, dataUrl, preferMale, pitch, rate, medianF0Hz }
+  customVoices: [
+    ...(Array.isArray(SAVED_UPLOADED_VOICES) ? SAVED_UPLOADED_VOICES.filter((v) => v && v.id && v.dataUrl && !v.bundled) : []),
+    ...BUNDLED_CUSTOM_VOICES.map((v) => ({
+      ...v,
+      elevenLabsVoiceId: SAVED_CLONED_ELEVEN_IDS[v.id] || v.elevenLabsVoiceId || null,
+    })),
+  ], // { id, label, dataUrl, preferMale, pitch, rate, medianF0Hz, fallbackElevenId }
   aspectRatio: "16:9",
   animateImagesAsGif: true,
   musicMood: "AUTO",
@@ -168,6 +173,7 @@ const state = {
   isGenerating: false,
   economyMode: true,
   creditKeys: loadLocal("kl_credit_keys", []),
+  lastTtsDiagMessage: "",
   selectedPlatformFilter: "AUTO",
 
   // Gallery & Active Output
@@ -1703,7 +1709,8 @@ function getActiveVoiceProfile() {
         preferMale: cv.preferMale !== false,
         pitch: Number(cv.pitch) || (cv.preferMale !== false ? 0.92 : 1.15),
         rate: Number(cv.rate) || 0.98,
-        medianF0Hz: Number(cv.medianF0Hz) || (cv.preferMale !== false ? 128 : 214),
+        medianF0Hz: Number(cv.medianF0Hz) || (cv.preferMale !== false ? 128 : 220),
+        fallbackElevenId: cv.fallbackElevenId || null,
         elevenLabsVoiceId: cv.elevenLabsVoiceId || null,
       };
     }
@@ -1718,6 +1725,7 @@ function getActiveVoiceProfile() {
     pitch: bv.pitch,
     rate: bv.rate,
     medianF0Hz: bv.preferMale !== false ? 126 : 212,
+    fallbackElevenId: null,
     elevenLabsVoiceId: null,
   };
 }
@@ -1958,6 +1966,59 @@ function previewCustomVoiceEntry(cv) {
   }
 }
 
+function persistUploadedCustomVoices() {
+  try {
+    const uploaded = state.customVoices.filter((v) => v && !v.bundled && v.dataUrl);
+    saveLocal("kl_uploaded_custom_voices", uploaded.slice(0, 12));
+  } catch {}
+}
+
+function estimateAudioBufferMedianF0(audioBuf) {
+  try {
+    const ch0 = audioBuf.getChannelData(0);
+    const sr = audioBuf.sampleRate || 44100;
+    const frameLen = Math.min(2048, Math.max(256, Math.round(sr * 0.032) & ~1));
+    const hop = frameLen >> 1;
+    const minLag = Math.max(16, Math.floor(sr / 340));
+    const maxLag = Math.min(frameLen - 4, Math.floor(sr / 75));
+    const f0List = [];
+    for (let pos = 0; pos + frameLen <= ch0.length && f0List.length < 110; pos += hop) {
+      let e = 0;
+      for (let i = 0; i < frameLen; i++) e += ch0[pos + i] * ch0[pos + i];
+      if (Math.sqrt(e / frameLen) < 0.015) continue;
+      const corrs = [];
+      let maxCorr = 0;
+      for (let lag = minLag; lag <= maxLag; lag += 2) {
+        let num = 0, denA = 1e-6, denB = 1e-6;
+        const limit = frameLen - lag;
+        for (let i = 0; i < limit; i += 2) {
+          const a = ch0[pos + i], b = ch0[pos + i + lag];
+          num += a * b; denA += a * a; denB += b * b;
+        }
+        const c = num / Math.sqrt(denA * denB);
+        corrs.push({ lag, c });
+        if (c > maxCorr) maxCorr = c;
+      }
+      if (maxCorr > 0.45) {
+        const thresh = Math.max(0.45, maxCorr * 0.88);
+        for (let idx = 0; idx < corrs.length; idx++) {
+          if (corrs[idx].c >= thresh) {
+            let peak = idx;
+            while (peak + 1 < corrs.length && corrs[peak + 1].c >= corrs[peak].c) peak++;
+            f0List.push(sr / corrs[peak].lag);
+            break;
+          }
+        }
+      }
+    }
+    if (!f0List.length) return null;
+    f0List.sort((a, b) => a - b);
+    return f0List[Math.floor(f0List.length / 2)];
+  } catch {
+    return null;
+  }
+}
+
 async function analyzeAndUpdateWebVoiceEntry(entry) {
   try {
     const resp = await fetch(entry.dataUrl);
@@ -1966,84 +2027,273 @@ async function analyzeAndUpdateWebVoiceEntry(entry) {
     const ctx = new AudioCtx();
     const audioBuf = await ctx.decodeAudioData(arrBuf.slice(0));
     entry.durationSec = Math.max(0.5, audioBuf.duration);
+    const f0 = estimateAudioBufferMedianF0(audioBuf);
+    if (f0) {
+      entry.medianF0Hz = Math.round(f0);
+      entry.preferMale = f0 < 165;
+      entry.pitch = entry.preferMale ? 0.82 : 1.24;
+    }
     try { await ctx.close(); } catch {}
+    persistUploadedCustomVoices();
+    if (state.activeQuickTool === "VOICE") renderQuickPanel();
   } catch {}
 }
 
 function findActiveTtsKeys() {
-  const elKey = state.creditKeys.find(
-    (k) => k.active && k.rawKey && (k.platform === "ElevenLabs" || k.platform === "ELEVENLABS")
-  )?.rawKey;
-  const oaiKey = state.creditKeys.find(
-    (k) => k.active && k.rawKey && (k.platform === "OpenAI" || k.platform === "OPENAI_TTS")
-  )?.rawKey;
-  return { elKey, oaiKey };
+  const active = (state.creditKeys || []).filter((k) => k && k.active && k.rawKey);
+  const elKeys = active
+    .filter((k) => /^eleven/i.test(String(k.platform || "")) || String(k.rawKey).startsWith("sk_"))
+    .map((k) => String(k.rawKey).trim());
+  const oaiKeys = active
+    .filter((k) => /^openai/i.test(String(k.platform || "")) || (!String(k.rawKey).startsWith("sk_") && String(k.rawKey).startsWith("sk-")))
+    .map((k) => String(k.rawKey).trim());
+  return {
+    elKeys: [...new Set(elKeys)],
+    oaiKeys: [...new Set(oaiKeys)],
+    elKey: elKeys[0] || "",
+    oaiKey: oaiKeys[0] || "",
+  };
+}
+
+async function extractElevenLabsError(resp) {
+  try {
+    const raw = await resp.text();
+    try {
+      const json = JSON.parse(raw);
+      const msg = json?.detail?.message || json?.detail?.status || json?.message || "";
+      if (msg) return `HTTP ${resp.status}: ${String(msg).slice(0, 140)}`;
+    } catch {}
+    if (raw) return `HTTP ${resp.status}: ${raw.slice(0, 120)}`;
+  } catch {}
+  return `HTTP ${resp.status}`;
+}
+
+function curatedElevenVoiceIdForProfile(voiceProfile) {
+  if (voiceProfile?.fallbackElevenId) return voiceProfile.fallbackElevenId;
+  const known = BUNDLED_CUSTOM_VOICES.find((v) => v.id === voiceProfile?.id);
+  if (known?.fallbackElevenId) return known.fallbackElevenId;
+  if (voiceProfile?.preferMale === false) {
+    return (voiceProfile.medianF0Hz || 220) >= 250 ? "jBpfuIE2acCO8z3wKNLl" : "EXAVITQu4vr4xnSDxMaL";
+  }
+  return (voiceProfile?.medianF0Hz || 140) <= 124 ? "pNInz6obpgDQGcFmaJgB" : "TxGEqnHWrfWFTfGW9XjX";
 }
 
 async function resolveOrCloneElevenVoiceId(elKey, voiceProfile) {
-  let voiceId = voiceProfile.elevenLabsVoiceId;
-  if (elKey && voiceProfile.isCustom && !voiceId && voiceProfile.dataUrl) {
-    const sampleResp = await fetch(voiceProfile.dataUrl);
-    const sampleBlob = await sampleResp.blob();
-    const form = new FormData();
-    form.append("name", `KisahLayar_${voiceProfile.label}`.slice(0, 40));
-    form.append("description", "Pembaca narasi kiriman KisahLayar");
-    form.append("files", sampleBlob, "sample.mp3");
-    const addResp = await fetch("https://api.elevenlabs.io/v1/voices/add", {
-      method: "POST",
+  const keyTag = elKey.slice(-6);
+  const cacheKey = `${voiceProfile.id}::${keyTag}`;
+  const storedMap = loadLocal(CLONED_ELEVEN_KEY_STORE, {});
+  if (storedMap[cacheKey]) {
+    return { voiceId: storedMap[cacheKey], isRealClone: true, cloneNotice: null, fatalError: null };
+  }
+
+  // 1. Check user's ElevenLabs voice library first (reuses existing clones & saves slot quota)
+  let listVoicesErr = null;
+  try {
+    const listResp = await fetch("https://api.elevenlabs.io/v1/voices", {
       headers: { "xi-api-key": elKey },
-      body: form,
     });
-    if (addResp.ok) {
-      const added = await addResp.json();
-      voiceId = added.voice_id || null;
-      if (voiceId) {
-        const found = state.customVoices.find((v) => v.id === voiceProfile.id);
-        if (found) found.elevenLabsVoiceId = voiceId;
-        voiceProfile.elevenLabsVoiceId = voiceId;
-        const stored = loadLocal(CLONED_ELEVEN_KEY_STORE, {});
-        stored[voiceProfile.id] = voiceId;
-        saveLocal(CLONED_ELEVEN_KEY_STORE, stored);
+    if (listResp.ok) {
+      const listData = await listResp.json();
+      const voices = Array.isArray(listData?.voices) ? listData.voices : [];
+      const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+      const target1 = norm(`KisahLayar_${voiceProfile.label}`);
+      const target2 = norm(voiceProfile.label);
+      const exact = voices.find((v) => {
+        const vn = norm(v.name);
+        return vn === target1 || (target2.length >= 4 && vn === target2);
+      }) || voices.find((v) => {
+        const vn = norm(v.name);
+        return target2.length >= 5 && vn.includes(target2);
+      });
+      if (exact?.voice_id) {
+        storedMap[cacheKey] = exact.voice_id;
+        saveLocal(CLONED_ELEVEN_KEY_STORE, storedMap);
+        return { voiceId: exact.voice_id, isRealClone: true, cloneNotice: null, fatalError: null };
       }
+    } else {
+      listVoicesErr = await extractElevenLabsError(listResp);
+    }
+  } catch (e) {
+    listVoicesErr = e?.message || "network";
+  }
+
+  // 2. Upload & clone sample into ElevenLabs if custom voice audio exists
+  let cloneNotice = null;
+  if (voiceProfile.isCustom && voiceProfile.dataUrl) {
+    try {
+      const sampleResp = await fetch(voiceProfile.dataUrl);
+      const sampleBlob = await sampleResp.blob();
+      const lowerUrl = String(voiceProfile.dataUrl).toLowerCase();
+      const isWav = sampleBlob.type.includes("wav") || lowerUrl.includes(".wav") || lowerUrl.includes("audio/wav");
+      const ext = isWav ? "wav" : (sampleBlob.type.includes("ogg") ? "ogg" : "mp3");
+      const form = new FormData();
+      form.append("name", `KisahLayar_${voiceProfile.label}`.slice(0, 40));
+      form.append("description", "Pembaca narasi kiriman KisahLayar");
+      form.append("files", sampleBlob, `sample.${ext}`);
+      const addResp = await fetch("https://api.elevenlabs.io/v1/voices/add", {
+        method: "POST",
+        headers: { "xi-api-key": elKey },
+        body: form,
+      });
+      if (addResp.ok) {
+        const added = await addResp.json();
+        if (added?.voice_id) {
+          storedMap[cacheKey] = added.voice_id;
+          saveLocal(CLONED_ELEVEN_KEY_STORE, storedMap);
+          return { voiceId: added.voice_id, isRealClone: true, cloneNotice: null, fatalError: null };
+        }
+      } else {
+        cloneNotice = await extractElevenLabsError(addResp);
+      }
+    } catch (e) {
+      cloneNotice = e?.message || "Gagal unggah sampel kloning";
     }
   }
-  return voiceId;
+
+  return {
+    voiceId: curatedElevenVoiceIdForProfile(voiceProfile),
+    isRealClone: false,
+    cloneNotice: cloneNotice || listVoicesErr,
+    fatalError: null,
+  };
+}
+
+async function fetchElevenLabsSpeechBlob(elKey, voiceId, text) {
+  return fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
+    method: "POST",
+    headers: {
+      "xi-api-key": elKey,
+      "Content-Type": "application/json",
+      "Accept": "audio/mpeg",
+    },
+    body: JSON.stringify({
+      text,
+      model_id: "eleven_multilingual_v2",
+      voice_settings: { stability: 0.45, similarity_boost: 0.90 },
+    }),
+  });
+}
+
+async function syncCreditKeysLiveStatuses(quiet = false) {
+  const elEntries = (state.creditKeys || []).filter(
+    (k) => k && k.rawKey && (/^eleven/i.test(String(k.platform || "")) || String(k.rawKey).startsWith("sk_"))
+  );
+  if (!elEntries.length) return;
+  let checked = 0;
+  for (const k of elEntries) {
+    try {
+      const resp = await fetch("https://api.elevenlabs.io/v1/user/subscription", {
+        headers: { "xi-api-key": String(k.rawKey).trim() },
+      });
+      if (resp.ok) {
+        const sub = await resp.json();
+        const limit = Number(sub.character_limit) || 0;
+        const used = Number(sub.character_count) || 0;
+        const rem = Math.max(0, limit - used);
+        k.credits = rem;
+        k.tier = sub.tier || "free";
+        k.canClone = !!sub.can_use_instant_voice_cloning;
+        k.statusLabel = `${String(k.tier).toUpperCase()} • Sisa ${rem.toLocaleString("id-ID")} karakter${k.canClone ? " • Kloning Aktif" : " • Free (Non-Kloning)"}`;
+        checked++;
+      } else {
+        const errTxt = await extractElevenLabsError(resp);
+        k.statusLabel = `Error (${errTxt})`;
+        if (resp.status === 401 || /quota/i.test(errTxt)) {
+          k.credits = 0;
+        }
+      }
+    } catch {
+      k.statusLabel = "Gagal terhubung ke server ElevenLabs";
+    }
+  }
+  saveLocal("kl_credit_keys", state.creditKeys);
+  renderCreditSummaries();
+  renderPlatformAndKeys();
+  if (state.activeQuickTool === "VOICE") renderQuickPanel();
+  if (!quiet && checked > 0) {
+    showToast(`Status & sisa kuota ${checked} kunci ElevenLabs diperbarui!`);
+  }
 }
 
 async function playTestNarrationSentence(sampleText, voiceProfile) {
   stopAllNarrationPlayback();
-  const { elKey, oaiKey } = findActiveTtsKeys();
-  if (elKey || oaiKey) {
-    try {
-      let resp;
-      if (elKey) {
-        const voiceId = await resolveOrCloneElevenVoiceId(elKey, voiceProfile);
-        const targetVoiceId = voiceId || (voiceProfile.preferMale ? "TxGEqnHWrfWFTfGW9XjX" : "EXAVITQu4vr4xnSDxMaL");
-        resp = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${targetVoiceId}`, {
-          method: "POST",
-          headers: {
-            "xi-api-key": elKey,
-            "Content-Type": "application/json",
-            "Accept": "audio/mpeg",
-          },
-          body: JSON.stringify({ text: sampleText, model_id: "eleven_multilingual_v2" }),
-        });
-      } else {
-        resp = await fetch("https://api.openai.com/v1/audio/speech", {
-          method: "POST",
-          headers: {
-            "Authorization": `Bearer ${oaiKey}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            model: "tts-1",
-            input: sampleText,
-            voice: voiceProfile.preferMale ? "onyx" : "nova",
-            response_format: "mp3",
-          }),
-        });
+  const { elKeys, oaiKeys } = findActiveTtsKeys();
+  const keyErrors = [];
+  let fallbackCandidate = null; // { key, voiceId, blob, cloneNotice }
+
+  if (elKeys.length) {
+    state.lastTtsDiagMessage = `Memproses suara "${voiceProfile.label}" via ElevenLabs...`;
+    if (state.activeQuickTool === "VOICE") renderQuickPanel();
+
+    for (let i = 0; i < elKeys.length; i++) {
+      const elKey = elKeys[i];
+      try {
+        let resolved = await resolveOrCloneElevenVoiceId(elKey, voiceProfile);
+        let resp = await fetchElevenLabsSpeechBlob(elKey, resolved.voiceId, sampleText);
+        if (resp.status === 404 && resolved.isRealClone) {
+          const storedMap = loadLocal(CLONED_ELEVEN_KEY_STORE, {});
+          delete storedMap[`${voiceProfile.id}::${elKey.slice(-6)}`];
+          saveLocal(CLONED_ELEVEN_KEY_STORE, storedMap);
+          resolved = await resolveOrCloneElevenVoiceId(elKey, voiceProfile);
+          resp = await fetchElevenLabsSpeechBlob(elKey, resolved.voiceId, sampleText);
+        }
+        if (resp.ok) {
+          const blob = await resp.blob();
+          if (resolved.isRealClone) {
+            const url = URL.createObjectURL(blob);
+            const audio = new Audio(url);
+            audio.volume = 1.0;
+            audio.onended = () => { try { URL.revokeObjectURL(url); } catch {} };
+            activeExternalSpeechAudio = audio;
+            await audio.play();
+            state.lastTtsDiagMessage = `Kloning ElevenLabs aktif untuk "${voiceProfile.label}" (Kunci #${i + 1}).`;
+            if (state.activeQuickTool === "VOICE") renderQuickPanel();
+            showToast(`Membacakan tes dengan kloning suara asli "${voiceProfile.label}".`);
+            return;
+          } else if (!fallbackCandidate) {
+            fallbackCandidate = { keyIdx: i + 1, blob, cloneNotice: resolved.cloneNotice };
+          }
+        } else {
+          const err = await extractElevenLabsError(resp);
+          keyErrors.push(`Kunci #${i + 1}: ${err}`);
+        }
+      } catch (e) {
+        keyErrors.push(`Kunci #${i + 1}: ${e?.message || "network error"}`);
       }
-      if (resp && resp.ok) {
+    }
+
+    // If a Free-tier ElevenLabs key succeeded on TTS even though /voices/add wasn't permitted, play it and explain honestly!
+    if (fallbackCandidate) {
+      const url = URL.createObjectURL(fallbackCandidate.blob);
+      const audio = new Audio(url);
+      audio.volume = 1.0;
+      audio.onended = () => { try { URL.revokeObjectURL(url); } catch {} };
+      activeExternalSpeechAudio = audio;
+      await audio.play();
+      const why = fallbackCandidate.cloneNotice || "paket Free ElevenLabs tidak mendukung kloning suara instan";
+      state.lastTtsDiagMessage = `Suara ElevenLabs terdekat (${why}).`;
+      if (state.activeQuickTool === "VOICE") renderQuickPanel();
+      showToast(`ElevenLabs Kunci #${fallbackCandidate.keyIdx} aktif, tapi kloning ditolak (${why}). Memakai suara ElevenLabs terdekat.`);
+      return;
+    }
+  }
+
+  for (let i = 0; i < oaiKeys.length; i++) {
+    try {
+      const resp = await fetch("https://api.openai.com/v1/audio/speech", {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${oaiKeys[i]}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: "tts-1",
+          input: sampleText,
+          voice: voiceProfile.preferMale ? "onyx" : "nova",
+          response_format: "mp3",
+        }),
+      });
+      if (resp.ok) {
         const blob = await resp.blob();
         const url = URL.createObjectURL(blob);
         const audio = new Audio(url);
@@ -2051,70 +2301,134 @@ async function playTestNarrationSentence(sampleText, voiceProfile) {
         audio.onended = () => { try { URL.revokeObjectURL(url); } catch {} };
         activeExternalSpeechAudio = audio;
         await audio.play();
-        showToast(`Membacakan tes dengan kloning suara "${voiceProfile.label}".`);
+        state.lastTtsDiagMessage = `Membacakan "${voiceProfile.label}" via OpenAI TTS.`;
+        if (state.activeQuickTool === "VOICE") renderQuickPanel();
+        showToast(`Membacakan contoh narasi via OpenAI TTS.`);
         return;
       }
+      keyErrors.push(`OpenAI #${i + 1}: HTTP ${resp.status}`);
     } catch (e) {
-      console.warn("External test TTS fallback:", e?.message);
+      keyErrors.push(`OpenAI #${i + 1}: ${e?.message || "error"}`);
     }
   }
+
   speakTextWithProfile(sampleText, voiceProfile, null, { noClipFallback: true });
-  showToast(
-    voiceProfile.isCustom
-      ? `Tes baca profil "${voiceProfile.label}" (TTS perangkat). Tambah API ElevenLabs di Pengaturan untuk kloning suara persis.`
-      : `Membacakan contoh narasi dengan suara "${voiceProfile.label}".`
-  );
+  if (elKeys.length || oaiKeys.length) {
+    const errSummary = keyErrors.slice(0, 2).join(" | ") || "Gagal menghubungi ElevenLabs";
+    state.lastTtsDiagMessage = `Semua kunci API TTS gagal (${errSummary}). Cek kuota lewat tombol Cek di Pengaturan.`;
+    if (state.activeQuickTool === "VOICE") renderQuickPanel();
+    showToast(`Kunci API TTS gagal: ${errSummary}. Beralih ke TTS perangkat.`);
+  } else {
+    state.lastTtsDiagMessage = voiceProfile.isCustom
+      ? `Belum ada API ElevenLabs di Pengaturan — browser memutar TTS perangkat.`
+      : "";
+    if (state.activeQuickTool === "VOICE") renderQuickPanel();
+    showToast(
+      voiceProfile.isCustom
+        ? `Tes baca "${voiceProfile.label}" memakai TTS Chrome (untuk kloning persis isi kunci ElevenLabs di Pengaturan atau pakai APK Android).`
+        : `Membacakan contoh narasi dengan suara "${voiceProfile.label}".`
+    );
+  }
 }
 
 async function synthesizeExternalTtsBuffersForJob(job, voiceProfile) {
-  const { elKey, oaiKey } = findActiveTtsKeys();
-  if (!elKey && !oaiKey) return null;
+  const { elKeys, oaiKeys } = findActiveTtsKeys();
+  if (!elKeys.length && !oaiKeys.length) return null;
+
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  const decodeCtx = new AudioCtx();
+  const keyErrors = [];
 
   try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    const decodeCtx = new AudioCtx();
-    const voiceId = elKey ? await resolveOrCloneElevenVoiceId(elKey, voiceProfile) : null;
-
-    const buffers = [];
-    for (const sc of job.scenes) {
-      let resp;
-      if (elKey) {
-        const targetVoiceId = voiceId || (voiceProfile.preferMale ? "TxGEqnHWrfWFTfGW9XjX" : "EXAVITQu4vr4xnSDxMaL");
-        resp = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${targetVoiceId}`, {
-          method: "POST",
-          headers: {
-            "xi-api-key": elKey,
-            "Content-Type": "application/json",
-            "Accept": "audio/mpeg",
-          },
-          body: JSON.stringify({ text: sc.narration, model_id: "eleven_multilingual_v2" }),
-        });
-      } else {
-        resp = await fetch("https://api.openai.com/v1/audio/speech", {
-          method: "POST",
-          headers: {
-            "Authorization": `Bearer ${oaiKey}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            model: "tts-1",
-            input: sc.narration,
-            voice: voiceProfile.preferMale ? "onyx" : "nova",
-            response_format: "mp3",
-          }),
-        });
+    if (elKeys.length) {
+      // Pre-resolve voice IDs per key once
+      const resolvedPerKey = [];
+      for (const elKey of elKeys) {
+        const res = await resolveOrCloneElevenVoiceId(elKey, voiceProfile);
+        resolvedPerKey.push({ elKey, ...res });
       }
-      if (!resp.ok) throw new Error(`TTS HTTP ${resp.status}`);
-      const ab = await resp.arrayBuffer();
-      const decoded = await decodeCtx.decodeAudioData(ab.slice(0));
-      buffers.push(decoded);
+      // Prefer real cloned keys first, then TTS-capable fallback keys
+      const ordered = [
+        ...resolvedPerKey.filter((r) => r.isRealClone),
+        ...resolvedPerKey.filter((r) => !r.isRealClone),
+      ];
+
+      const buffers = [];
+      let usedKeyIdx = 0;
+      let anyCuratedFallback = false;
+      for (const sc of job.scenes) {
+        let decodedScene = null;
+        while (usedKeyIdx < ordered.length && !decodedScene) {
+          const entry = ordered[usedKeyIdx];
+          try {
+            const resp = await fetchElevenLabsSpeechBlob(entry.elKey, entry.voiceId, sc.narration);
+            if (resp.ok) {
+              const ab = await resp.arrayBuffer();
+              decodedScene = await decodeCtx.decodeAudioData(ab.slice(0));
+              if (!entry.isRealClone) anyCuratedFallback = true;
+            } else {
+              const err = await extractElevenLabsError(resp);
+              keyErrors.push(err);
+              usedKeyIdx++;
+            }
+          } catch (e) {
+            keyErrors.push(e?.message || "network");
+            usedKeyIdx++;
+          }
+        }
+        if (!decodedScene) break;
+        buffers.push(decodedScene);
+      }
+
+      if (buffers.length === job.scenes.length) {
+        if (anyCuratedFallback) {
+          const reason = ordered[0]?.cloneNotice || "paket Free ElevenLabs tidak mendukung kloning suara instan";
+          state.lastTtsDiagMessage = `Video memakai suara ElevenLabs terdekat (${reason}).`;
+        } else {
+          state.lastTtsDiagMessage = `Video sukses memakai kloning ElevenLabs "${voiceProfile.label}".`;
+        }
+        try { await decodeCtx.close(); } catch {}
+        return buffers;
+      }
     }
-    try { await decodeCtx.close(); } catch {}
-    return buffers;
+
+    for (const oaiKey of oaiKeys) {
+      try {
+        const buffers = [];
+        for (const sc of job.scenes) {
+          const resp = await fetch("https://api.openai.com/v1/audio/speech", {
+            method: "POST",
+            headers: {
+              "Authorization": `Bearer ${oaiKey}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              model: "tts-1",
+              input: sc.narration,
+              voice: voiceProfile.preferMale ? "onyx" : "nova",
+              response_format: "mp3",
+            }),
+          });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const ab = await resp.arrayBuffer();
+          buffers.push(await decodeCtx.decodeAudioData(ab.slice(0)));
+        }
+        try { await decodeCtx.close(); } catch {}
+        return buffers;
+      } catch (e) {
+        keyErrors.push(`OpenAI: ${e?.message || "error"}`);
+      }
+    }
   } catch (e) {
-    console.warn("External TTS fallback to browser speech:", e?.message);
-    return null;
+    keyErrors.push(e?.message || "TTS error");
   }
+
+  try { await decodeCtx.close(); } catch {}
+  if (keyErrors.length) {
+    state.lastTtsDiagMessage = `Kunci API TTS gagal (${keyErrors[0]}); video memakai TTS perangkat.`;
+    showToast(`API TTS gagal: ${keyErrors[0]}. Video memakai TTS perangkat.`);
+  }
+  return null;
 }
 
 async function generateVideosNow() {
@@ -2867,6 +3181,14 @@ function renderQuickPanel() {
 
   if (tool === "VOICE") {
     const curProfile = getActiveVoiceProfile();
+    const { elKeys, oaiKeys } = findActiveTtsKeys();
+    const statusHint = state.lastTtsDiagMessage
+      ? state.lastTtsDiagMessage
+      : elKeys.length
+        ? `${elKeys.length} kunci ElevenLabs aktif • siap membacakan narasi sesuai "${curProfile.label}".`
+        : oaiKeys.length
+          ? `${oaiKeys.length} kunci OpenAI TTS aktif.`
+          : `Ketuk chip suara untuk dengar rekaman asli. Tambah kunci ElevenLabs di Pengaturan agar "Tes Baca" & "Generate" di browser memakai suara kloning persis.`;
     panel.innerHTML = `
       <div class="row-between card-row-between">
         <strong style="color:var(--primary);">🎙 Pembaca Narasi (${state.customVoices.length + BUILTIN_VOICES.length})</strong>
@@ -2880,7 +3202,8 @@ function renderQuickPanel() {
           </label>
         </div>
       </div>
-      <div class="muted" style="font-size:10.5px;">Suara aktif: <strong>${curProfile.label}</strong> (${curProfile.preferMale ? "Laki-laki" : "Perempuan"})</div>
+      <div class="muted" style="font-size:10.5px;">Suara aktif: <strong>${curProfile.label}</strong> (${curProfile.preferMale ? "Laki-laki" : "Perempuan"}) • ~${Math.round(curProfile.medianF0Hz || 145)} Hz</div>
+      <div class="muted" style="font-size:10px;line-height:1.35;padding:5px 8px;border-radius:8px;background:rgba(255,255,255,0.04);">${statusHint}</div>
       <div id="customVoicesChips" class="chips-row"></div>
       <div id="builtinVoicesRow" class="chips-row"></div>
     `;
@@ -2902,12 +3225,15 @@ function renderQuickPanel() {
           preferMale: true,
           pitch: 0.94,
           rate: 0.98,
+          medianF0Hz: 145,
+          bundled: false,
         };
         analyzeAndUpdateWebVoiceEntry(entry);
         state.customVoices.unshift(entry);
         state.selectedCustomVoiceId = entry.id;
         saveLocal("kl_selected_custom_voice_id", entry.id);
       }
+      persistUploadedCustomVoices();
       renderQuickToolbar();
       renderQuickPanel();
       showToast(`${files.length} suara kiriman siap sebagai pembaca narasi!`);
@@ -3510,7 +3836,7 @@ function renderPlatformAndKeys() {
       <div class="card-row-between">
         <div>
           <div style="font-weight:700;">${k.platform} • ${k.masked}</div>
-          <div class="muted">${k.credits} Kredit</div>
+          <div class="muted">${k.statusLabel || `${k.credits} Kredit`}</div>
         </div>
         <div class="row-gap">
           <input type="checkbox" class="switch" ${k.active ? "checked" : ""} />
@@ -3887,11 +4213,13 @@ function bindEvents() {
   };
   document.getElementById("studioCheckCreditsBtn").onclick = () => {
     renderCreditSummaries();
-    showToast("Saldo kredit gabungan diperbarui.");
+    syncCreditKeysLiveStatuses(false);
+    showToast("Memeriksa kuota & status kloning kunci API...");
   };
   document.getElementById("settingsRefreshCreditsBtn").onclick = () => {
     renderCreditSummaries();
-    showToast("Saldo kredit gabungan diperbarui.");
+    syncCreditKeysLiveStatuses(false);
+    showToast("Memeriksa kuota & status kloning kunci API...");
   };
 
   document.getElementById("economyModeSwitch").onchange = (e) => {
@@ -3926,7 +4254,8 @@ function bindEvents() {
     saveLocal("kl_credit_keys", state.creditKeys);
     document.getElementById("unifiedApiKeysInput").value = "";
     renderAll();
-    showToast(`${lines.length} kunci ditambahkan & kredit otomatis digabung.`);
+    syncCreditKeysLiveStatuses(true);
+    showToast(`${lines.length} kunci ditambahkan & status kuota dicek otomatis.`);
   };
 
   const gateSignInBtn = document.getElementById("gateGoogleSignInBtn");
